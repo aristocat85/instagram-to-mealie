@@ -15,20 +15,33 @@ REDACTED_PLACEHOLDER = "***REDACTED***"
 _BEARER_PATTERN = re.compile(r"(Bearer\s+)(\S+)", re.IGNORECASE)
 
 
+def _normalize_secrets(secrets: Iterable[str]) -> tuple[str, ...]:
+    unique_secrets = {secret for secret in secrets if secret and secret.strip()}
+    # Match longest secrets first so shorter substrings do not leave partial tokens behind.
+    return tuple(sorted(unique_secrets, key=len, reverse=True))
+
+
+def _apply_redaction(text: str, sorted_secrets: Iterable[str]) -> str:
+    redacted = text
+    for secret in sorted_secrets:
+        redacted = redacted.replace(secret, REDACTED_PLACEHOLDER)
+    return _BEARER_PATTERN.sub(rf"\g<1>{REDACTED_PLACEHOLDER}", redacted)
+
+
+def redact_secrets(text: str, secrets: Iterable[str] = ()) -> str:
+    """Replace explicit secrets and Bearer tokens in `text` with `REDACTED_PLACEHOLDER`."""
+    return _apply_redaction(text, _normalize_secrets(secrets))
+
+
 class SecretRedactingFilter(logging.Filter):
     """Logging filter that redacts registered secrets and Bearer tokens from log records."""
 
     def __init__(self, secrets: Iterable[str] = ()) -> None:
         super().__init__()
-        unique_secrets = {secret for secret in secrets if secret and secret.strip()}
-        # Match longest secrets first so shorter substrings do not leave partial tokens behind.
-        self._secrets = sorted(unique_secrets, key=len, reverse=True)
+        self._secrets = _normalize_secrets(secrets)
 
     def _redact_text(self, text: str) -> str:
-        redacted = text
-        for secret in self._secrets:
-            redacted = redacted.replace(secret, REDACTED_PLACEHOLDER)
-        return _BEARER_PATTERN.sub(rf"\g<1>{REDACTED_PLACEHOLDER}", redacted)
+        return _apply_redaction(text, self._secrets)
 
     def _redact_arg(self, value: Any) -> Any:
         if isinstance(value, str):

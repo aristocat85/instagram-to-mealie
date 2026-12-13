@@ -10,7 +10,7 @@ from pathlib import Path
 from types import TracebackType
 from typing import cast
 
-from instagram_to_mealie._validation import strip_non_empty
+from instagram_to_mealie._validation import normalize_utc, strip_non_empty
 from instagram_to_mealie.exceptions import PostNotFoundError, StateError
 from instagram_to_mealie.models import PostStatus, RawPost, StoredPost
 
@@ -44,21 +44,14 @@ ON posts (status, fetched_at, next_retry_at);
 """
 
 
-def _normalize_utc(dt: datetime) -> datetime:
-    """Normalize a naive or timezone-aware datetime to UTC."""
-    if dt.tzinfo is None:
-        return dt.replace(tzinfo=UTC)
-    return dt.astimezone(UTC)
-
-
 def _format_utc(dt: datetime) -> str:
     """Format a datetime as a UTC ISO-8601 string with microsecond precision."""
-    return _normalize_utc(dt).isoformat(timespec="microseconds")
+    return normalize_utc(dt).isoformat(timespec="microseconds")
 
 
 def _parse_utc(value: str) -> datetime:
     """Parse an ISO-8601 timestamp string into a UTC-aware datetime."""
-    return _normalize_utc(datetime.fromisoformat(value))
+    return normalize_utc(datetime.fromisoformat(value))
 
 
 def _now_utc() -> datetime:
@@ -192,7 +185,7 @@ class SqliteStateStore:
 
     def get_next_pending(self, now: datetime | None = None) -> StoredPost | None:
         """Return the earliest eligible PENDING or due FAILED post, or None."""
-        effective_now = _normalize_utc(now) if now is not None else _now_utc()
+        effective_now = normalize_utc(now) if now is not None else _now_utc()
         effective_now_str = _format_utc(effective_now)
         sql = f"""
             SELECT {_POST_COLUMNS}
