@@ -7,7 +7,7 @@ from collections.abc import Callable, Iterable, Iterator, Sequence
 from pathlib import Path
 from types import TracebackType
 from typing import Any, Protocol, Self, cast, runtime_checkable
-from urllib.parse import urlparse
+from urllib.parse import unquote, urlparse
 
 import httpx
 from instagrapi import Client as InstagrapiClient  # type: ignore[import-untyped]
@@ -41,6 +41,11 @@ _AUTH_EXCEPTIONS: tuple[type[Exception], ...] = (
     LoginRequired,
     ChallengeRequired,
     TwoFactorRequired,
+)
+
+_SESSION_ID_AUTH_EXCEPTIONS: tuple[type[Exception], ...] = (
+    *_AUTH_EXCEPTIONS,
+    AssertionError,
 )
 
 _RATE_LIMIT_EXCEPTIONS: tuple[type[Exception], ...] = (
@@ -95,6 +100,19 @@ class InstagrapiClientProtocol(Protocol):
         ...
 
 
+@runtime_checkable
+class SessionIdLoginClientProtocol(Protocol):
+    """Structural protocol wrapping the instagrapi.Client sessionid login surface."""
+
+    def login_by_sessionid(self, sessionid: str) -> bool:
+        """Authenticate against Instagram using a browser sessionid cookie."""
+        ...
+
+    def dump_settings(self, path: Path) -> bool:
+        """Persist current Instagram client settings to `path`."""
+        ...
+
+
 def _resolve_client(client: InstagrapiClientProtocol | None) -> InstagrapiClientProtocol:
     """Return an explicit client instance or instantiate a default instagrapi Client."""
     if client is not None:
@@ -102,11 +120,21 @@ def _resolve_client(client: InstagrapiClientProtocol | None) -> InstagrapiClient
     return cast(InstagrapiClientProtocol, InstagrapiClient())
 
 
+def _resolve_session_id_client(
+    client: SessionIdLoginClientProtocol | None,
+) -> SessionIdLoginClientProtocol:
+    """Return an explicit sessionid client or instantiate a default instagrapi Client."""
+    if client is not None:
+        return client
+    return cast(SessionIdLoginClientProtocol, InstagrapiClient())
+
+
 def _map_instagrapi_exception(
     exc: Exception,
     *,
     action: str,
     secrets: Iterable[str] = (),
+    auth_exceptions: tuple[type[Exception], ...] = _AUTH_EXCEPTIONS,
 ) -> SourceError:
     """Map an instagrapi or unexpected API error to a domain SourceError with secret redaction."""
     detail = redact_secrets(str(exc), secrets)
@@ -115,7 +143,7 @@ def _map_instagrapi_exception(
         if detail
         else f"Instagram API error while {action}"
     )
-    if isinstance(exc, _AUTH_EXCEPTIONS):
+    if isinstance(exc, auth_exceptions):
         return SourceAuthError(message)
     if isinstance(exc, _RATE_LIMIT_EXCEPTIONS):
         return SourceRateLimitError(message)
@@ -128,16 +156,32 @@ def _call_instagrapi[T](
     action: str,
     secrets: tuple[str, ...] = (),
     log_error: bool = False,
+    auth_exceptions: tuple[type[Exception], ...] = _AUTH_EXCEPTIONS,
+    hint_for_exc: Callable[[Exception], str | None] | None = None,
 ) -> T:
     """Execute an instagrapi operation and translate failures into redacted SourceErrors."""
+    mapped_without_chain: SourceError
     try:
         return operation()
     except Exception as exc:
-        mapped = _map_instagrapi_exception(exc, action=action, secrets=secrets)
+        mapped = _map_instagrapi_exception(
+            exc,
+            action=action,
+            secrets=secrets,
+            auth_exceptions=auth_exceptions,
+        )
+        if hint_for_exc is not None:
+            hint = hint_for_exc(exc)
+            if hint:
+                mapped = type(mapped)(f"{mapped}. {hint}")
         if log_error:
             logger.error("%s", mapped)
-        # Suppress chaining when secrets are present so raw exceptions cannot retain them.
-        raise mapped from (None if secrets else exc)
+        if not secrets:
+            raise mapped from exc
+        mapped_without_chain = mapped
+
+    # Raise outside the except block so __cause__/__context__ cannot retain raw secrets.
+    raise mapped_without_chain from None
 
 
 def _find_collection(collections: Sequence[Any], collection_name: str) -> Any:
@@ -416,6 +460,16 @@ class InstagrapiCollectionSource:
         return results
 
 
+def _password_login_hint(exc: Exception) -> str | None:
+    """Return a --session-id workaround hint when password encryption fails with NoneType."""
+    if isinstance(exc, TypeError) and "NoneType" in str(exc):
+        return (
+            "Hint: Instagram's password encryption handshake failed; try logging in with "
+            "your browser cookie using `instagram-to-mealie login --session-id <sessionid>`."
+        )
+    return None
+
+
 def login_and_save_session(
     username: str,
     password: str,
@@ -441,6 +495,7 @@ def login_and_save_session(
         action=f"logging in user '{cleaned_username}'",
         secrets=(password,),
         log_error=True,
+        hint_for_exc=_password_login_hint,
     )
     if logged_in is False:
         raise SourceAuthError(f"Instagram login failed for user '{cleaned_username}'")
@@ -450,5 +505,40 @@ def login_and_save_session(
         action=f"saving session for user '{cleaned_username}'",
         secrets=(password,),
         log_error=True,
+    )
+    return session_file
+
+
+def login_by_session_id_and_save_session(
+    session_id: str,
+    session_file: Path,
+    *,
+    client: SessionIdLoginClientProtocol | None = None,
+) -> Path:
+    """Authenticate using a browser sessionid cookie and persist session settings to disk."""
+    cleaned_raw = strip_non_empty(session_id, "session_id")
+    unquoted = unquote(cleaned_raw)
+    decoded_session_id = strip_non_empty(unquoted, "session_id")
+    secrets = (session_id, cleaned_raw, unquoted, decoded_session_id)
+
+    session_file.parent.mkdir(parents=True, exist_ok=True)
+    ig_client = _resolve_session_id_client(client)
+
+    logged_in = _call_instagrapi(
+        lambda: ig_client.login_by_sessionid(decoded_session_id),
+        action="logging in with Instagram sessionid",
+        secrets=secrets,
+        log_error=True,
+        auth_exceptions=_SESSION_ID_AUTH_EXCEPTIONS,
+    )
+    if logged_in is False:
+        raise SourceAuthError("Instagram sessionid login failed")
+
+    _call_instagrapi(
+        lambda: ig_client.dump_settings(session_file),
+        action="saving Instagram session",
+        secrets=secrets,
+        log_error=True,
+        auth_exceptions=_SESSION_ID_AUTH_EXCEPTIONS,
     )
     return session_file

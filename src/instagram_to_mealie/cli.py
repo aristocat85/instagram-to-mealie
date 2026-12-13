@@ -14,6 +14,7 @@ from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from types import FrameType
+from urllib.parse import unquote
 
 from instagram_to_mealie.config import AppSettings, load_settings
 from instagram_to_mealie.exceptions import AppError, ConfigError
@@ -33,6 +34,7 @@ from instagram_to_mealie.sources.base import PostSource
 from instagram_to_mealie.sources.instagrapi_source import (
     InstagrapiCollectionSource,
     login_and_save_session,
+    login_by_session_id_and_save_session,
 )
 from instagram_to_mealie.state.sqlite_store import SqliteStateStore
 
@@ -154,6 +156,11 @@ def _build_parser() -> argparse.ArgumentParser:
         type=Path,
         default=None,
         help="Destination path for saved Instagram session JSON",
+    )
+    login_parser.add_argument(
+        "--session-id",
+        default=None,
+        help="Instagram sessionid browser cookie value (alternative to username/password)",
     )
     return parser
 
@@ -330,13 +337,66 @@ def _resolve_login_target(
     return username, session_file, settings
 
 
+def _resolve_session_id_target(
+    args: argparse.Namespace,
+    options_path: Path,
+    env_file: Path | None,
+) -> tuple[Path, AppSettings | None] | None:
+    """Resolve destination session path and optional settings for --session-id login."""
+    cli_session_file: Path | None = args.session_file
+    if cli_session_file is not None:
+        return cli_session_file, None
+
+    settings = _load_settings_or_report(options_path, env_file)
+    if settings is None:
+        return None
+    return settings.resolved_session_file, settings
+
+
+def _execute_login(
+    settings: AppSettings | None,
+    extra_secrets: tuple[str, ...],
+    login_action: Callable[[], Path],
+) -> int:
+    """Configure secret-redacting logging, run a login action, and report outcome."""
+    secrets = (_collect_secrets(settings) if settings is not None else ()) + extra_secrets
+    configure_logging(
+        level=settings.log_level if settings is not None else "INFO",
+        log_format=settings.log_format if settings is not None else "text",
+        secrets=secrets,
+    )
+
+    try:
+        saved_path = login_action()
+    except (AppError, ValueError) as exc:
+        logger.error("Instagram login failed: %s", redact_secrets(str(exc), secrets))
+        return 1
+
+    logger.info("Saved Instagram session to %s", saved_path)
+    return 0
+
+
 def _handle_login(
     args: argparse.Namespace,
     options_path: Path,
     env_file: Path | None,
     login_fn: Callable[..., Path],
+    session_id_login_fn: Callable[[str, Path], Path],
 ) -> int:
     """Authenticate with Instagram and persist the resulting session file."""
+    if args.session_id is not None:
+        resolved_sid = _resolve_session_id_target(args, options_path, env_file)
+        if resolved_sid is None:
+            return 1
+        session_file, settings = resolved_sid
+        raw_session_id: str = args.session_id
+        stripped_session_id = raw_session_id.strip()
+        return _execute_login(
+            settings,
+            (raw_session_id, stripped_session_id, unquote(stripped_session_id)),
+            lambda: session_id_login_fn(raw_session_id, session_file),
+        )
+
     resolved = _resolve_login_target(args, options_path, env_file)
     if resolved is None:
         return 1
@@ -347,27 +407,16 @@ def _handle_login(
         if args.password is not None
         else getpass.getpass(f"Instagram password for {username}: ")
     )
-
-    secrets = (_collect_secrets(settings) if settings is not None else ()) + (password,)
-    configure_logging(
-        level=settings.log_level if settings is not None else "INFO",
-        log_format=settings.log_format if settings is not None else "text",
-        secrets=secrets,
-    )
-
-    try:
-        saved_path = login_fn(
+    return _execute_login(
+        settings,
+        (password,),
+        lambda: login_fn(
             username,
             password,
             session_file,
             verification_code=args.verification_code,
-        )
-    except (AppError, ValueError) as exc:
-        logger.error("Instagram login failed: %s", redact_secrets(str(exc), secrets))
-        return 1
-
-    logger.info("Saved Instagram session to %s", saved_path)
-    return 0
+        ),
+    )
 
 
 def main(
@@ -375,6 +424,7 @@ def main(
     *,
     runtime_factory: Callable[[AppSettings], AppRuntime] = build_runtime,
     login_fn: Callable[..., Path] = login_and_save_session,
+    session_id_login_fn: Callable[[str, Path], Path] = login_by_session_id_and_save_session,
 ) -> int:
     """CLI entrypoint supporting `run`, `sync-once`, `process-once`, and `login`."""
     parser = _build_parser()
@@ -384,7 +434,7 @@ def main(
     env_file: Path | None = None if args.no_env_file else args.env_file
 
     if args.command == "login":
-        return _handle_login(args, options_path, env_file, login_fn)
+        return _handle_login(args, options_path, env_file, login_fn, session_id_login_fn)
 
     settings = _load_and_configure(options_path, env_file)
     if settings is None:

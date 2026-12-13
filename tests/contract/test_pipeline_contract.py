@@ -241,12 +241,19 @@ def test_cli_and_main_module_contracts() -> None:
     assert list(build_sig.parameters.keys()) == ["settings"]
 
     main_sig = inspect.signature(cli_mod.main)
-    assert list(main_sig.parameters.keys()) == ["argv", "runtime_factory", "login_fn"]
+    assert list(main_sig.parameters.keys()) == [
+        "argv",
+        "runtime_factory",
+        "login_fn",
+        "session_id_login_fn",
+    ]
     assert main_sig.parameters["argv"].default is None
     assert main_sig.parameters["runtime_factory"].kind is inspect.Parameter.KEYWORD_ONLY
     assert main_sig.parameters["runtime_factory"].default is cli_mod.build_runtime
     assert main_sig.parameters["login_fn"].kind is inspect.Parameter.KEYWORD_ONLY
     assert callable(main_sig.parameters["login_fn"].default)
+    assert main_sig.parameters["session_id_login_fn"].kind is inspect.Parameter.KEYWORD_ONLY
+    assert callable(main_sig.parameters["session_id_login_fn"].default)
 
     assert hasattr(main_mod, "main")
 
