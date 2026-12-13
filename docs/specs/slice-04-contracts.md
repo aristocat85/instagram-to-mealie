@@ -52,7 +52,7 @@ Preserve 100% backwards compatibility with existing Slice 1 `AppSettings` usage 
 - `llm_target_language: str | None = None` (validated non-empty via `strip_non_empty` if provided)
 - `ollama_base_url: str | None = None` (validated as HTTP URL with trailing slash stripped if provided; **required** when `llm_provider == LlmProvider.OLLAMA`)
 - `gemini_api_key: SecretStr | None = None` (non-empty when stripped if provided; **required** when `llm_provider == LlmProvider.GEMINI`)
-- `gemini_model: str = "gemini-2.5-flash"` (stripped, non-empty)
+- `gemini_model: str = "gemini-flash-latest"` (stripped, non-empty)
 - `gemini_base_url: str = "https://generativelanguage.googleapis.com"` (valid HTTP URL, trailing slash stripped)
 - `gemini_timeout_s: float = Field(default=60.0, gt=0)`
 
@@ -144,7 +144,7 @@ class GeminiRecipeExtractor:
         self,
         api_key: SecretStr | str,
         *,
-        model: str = "gemini-2.5-flash",
+        model: str = "gemini-flash-latest",
         target_language: str = "de",
         base_url: str = "https://generativelanguage.googleapis.com",
         timeout_s: float = 60.0,

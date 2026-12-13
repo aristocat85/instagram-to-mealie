@@ -1,0 +1,69 @@
+name: Instagram to Mealie
+version: "0.1.0"
+slug: instagram_to_mealie
+description: Sync saved Instagram recipe posts to Mealie using Ollama or Google Gemini.
+url: https://github.com/aristocat85/instagram-to-mealie
+arch:
+  - amd64
+  - aarch64
+startup: application
+boot: auto
+init: false
+map:
+  - addon_config:rw
+options:
+  ig_username: ""
+  ig_collection_name: "Rezepte"
+  ig_fetch_limit_per_sync: 20
+  ig_sync_interval_hours: 24
+  process_interval_seconds: 600
+  max_retries: 3
+  retry_backoff_minutes: 30
+  llm_provider: ollama
+  ollama_model: gemma3:4b
+  ollama_target_language: de
+  ollama_pipeline_mode: two_step
+  ollama_health_timeout_s: 5.0
+  ollama_inference_timeout_s: 300.0
+  gemini_model: gemini-flash-latest
+  gemini_base_url: https://generativelanguage.googleapis.com
+  gemini_timeout_s: 60.0
+  mealie_base_url: ""
+  mealie_api_token: ""
+  mealie_default_tags:
+    - instagram
+  mealie_include_original_caption: true
+  data_dir: /data
+  log_level: INFO
+  log_format: text
+schema:
+  ig_username: str
+  ig_collection_name: str
+  ig_session_file: str?
+  ig_fetch_limit_per_sync: int(1,)
+  ig_sync_interval_hours: int(1,)
+  process_interval_seconds: int(1,)
+  max_retries: int(0,)
+  retry_backoff_minutes: int(1,)
+  llm_provider: list(ollama|gemini)
+  llm_target_language: str?
+  ollama_base_url: url?
+  ollama_model: str
+  ollama_target_language: str
+  ollama_pipeline_mode: list(two_step|one_step)
+  ollama_health_timeout_s: float(0.1,)
+  ollama_inference_timeout_s: float(1,)
+  gemini_api_key: password?
+  gemini_model: str
+  gemini_base_url: url
+  gemini_timeout_s: float(0.1,)
+  mealie_base_url: url
+  mealie_api_token: password
+  mealie_default_tags:
+    - str
+  mealie_include_original_caption: bool
+  data_dir: str
+  sqlite_path: str?
+  media_cache_dir: str?
+  log_level: list(DEBUG|INFO|WARNING|ERROR)
+  log_format: list(text|json)

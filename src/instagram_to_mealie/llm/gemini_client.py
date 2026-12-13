@@ -59,7 +59,7 @@ class GeminiRecipeExtractor(HttpClientLifecycleMixin):
         self,
         api_key: SecretStr | str,
         *,
-        model: str = "gemini-2.5-flash",
+        model: str = "gemini-flash-latest",
         target_language: str = "de",
         base_url: str = "https://generativelanguage.googleapis.com",
         timeout_s: float = 60.0,

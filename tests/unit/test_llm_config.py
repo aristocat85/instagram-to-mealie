@@ -97,7 +97,7 @@ class TestLlmProviderDefaultsAndRequirementRules:
         assert settings.llm_provider is llm_provider.OLLAMA
         assert settings.llm_target_language is None
         assert settings.gemini_api_key is None
-        assert settings.gemini_model == "gemini-2.5-flash"
+        assert settings.gemini_model == "gemini-flash-latest"
         assert settings.gemini_base_url == "https://generativelanguage.googleapis.com"
         assert settings.gemini_timeout_s == 60.0
         assert settings.resolved_target_language == "de"

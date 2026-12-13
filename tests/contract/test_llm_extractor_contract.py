@@ -106,7 +106,7 @@ def _gemini_settings(**overrides: Any) -> AppSettings:
         "ig_collection_name": "Saved Recipes",
         "llm_provider": llm_provider.GEMINI,
         "gemini_api_key": SecretStr("synthetic-gemini-key-001"),
-        "gemini_model": "gemini-2.5-flash",
+        "gemini_model": "gemini-flash-latest",
         "gemini_base_url": "https://gemini.example.test/",
         "gemini_timeout_s": 45.0,
         "mealie_base_url": "https://mealie.example.test",
@@ -255,7 +255,7 @@ def test_gemini_extractor_protocol_and_signature_contract() -> None:
         "client",
     ]
     assert params["model"].kind is inspect.Parameter.KEYWORD_ONLY
-    assert params["model"].default == "gemini-2.5-flash"
+    assert params["model"].default == "gemini-flash-latest"
     assert params["target_language"].kind is inspect.Parameter.KEYWORD_ONLY
     assert params["target_language"].default == "de"
     assert params["base_url"].kind is inspect.Parameter.KEYWORD_ONLY
@@ -339,7 +339,7 @@ def test_factory_builds_gemini_extractor() -> None:
             )
         )
         if request.method == "GET":
-            return httpx.Response(200, json={"name": "models/gemini-2.5-flash"})
+            return httpx.Response(200, json={"name": "models/gemini-flash-latest"})
         payload = ExtractionClassification(
             is_recipe=True,
             language="en",
@@ -367,12 +367,12 @@ def test_factory_builds_gemini_extractor() -> None:
         assert recipe.title == "Garlic Pasta"
 
     assert observed[0][0] == "GET"
-    assert observed[0][1] == "https://gemini.example.test/v1beta/models/gemini-2.5-flash"
+    assert observed[0][1] == "https://gemini.example.test/v1beta/models/gemini-flash-latest"
     assert observed[0][2] == "synthetic-gemini-key-001"
     assert observed[1][0] == "POST"
     assert (
         observed[1][1]
-        == "https://gemini.example.test/v1beta/models/gemini-2.5-flash:generateContent"
+        == "https://gemini.example.test/v1beta/models/gemini-flash-latest:generateContent"
     )
     assert observed[1][2] == "synthetic-gemini-key-001"
     assert observed[1][3] == 45.0

@@ -1,0 +1,39 @@
+# Version control & local virtualenvs
+.git
+.venv
+venv
+
+# Secrets & local configuration
+.env
+.env.*
+options.json
+*.pem
+*.key
+
+# Runtime state, sessions & media caches
+data
+media_cache
+*.session
+session.json
+*.sqlite
+*.sqlite3
+*.db
+
+# Python & tooling caches
+__pycache__
+*.py[cod]
+*$py.class
+*.egg-info
+.eggs
+.pytest_cache
+.mypy_cache
+.ruff_cache
+.coverage
+htmlcov
+dist
+build
+
+# OS / IDE metadata
+.DS_Store
+.vscode
+.idea

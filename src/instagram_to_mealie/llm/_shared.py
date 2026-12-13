@@ -21,10 +21,37 @@ from instagram_to_mealie.models import (
 )
 
 _DEFAULT_UNAVAILABLE_STATUS_CODES = frozenset({502, 503, 504})
+_ERROR_DETAIL_MAX_LENGTH = 300
 
 
 def _maybe_redact(text: str, secrets: tuple[str, ...]) -> str:
-    return redact_secrets(text, secrets) if secrets else text
+    return redact_secrets(text, secrets)
+
+
+def _read_response_text(response: httpx.Response) -> str:
+    """Safely decode an HTTP response body, returning an empty string if unreadable."""
+    try:
+        return response.text
+    except (UnicodeDecodeError, LookupError, httpx.HTTPError):
+        # Fall back to lossy UTF-8 decoding when servers emit malformed bytes or charsets.
+        try:
+            raw = response.content
+        except httpx.HTTPError:
+            return ""
+        return raw.decode("utf-8", errors="replace")
+
+
+def _format_http_error_detail(response: httpx.Response, secrets: tuple[str, ...]) -> str:
+    """Decode, redact secrets, collapse whitespace, and truncate an HTTP error body snippet."""
+    raw_text = _read_response_text(response)
+    if not raw_text:
+        return ""
+    # Redact before collapsing/truncating so secrets spanning the boundary cannot leak partially.
+    redacted = _maybe_redact(raw_text, secrets)
+    collapsed = " ".join(redacted.split())
+    if len(collapsed) <= _ERROR_DETAIL_MAX_LENGTH:
+        return collapsed
+    return collapsed[:_ERROR_DETAIL_MAX_LENGTH].rstrip()
 
 
 def post_llm_json(
@@ -63,7 +90,11 @@ def post_llm_json(
     if response.status_code in unavailable_status_codes:
         raise unavailable_error_cls(f"{provider_name} unavailable with HTTP {response.status_code}")
     if not response.is_success:
-        raise ExtractorError(f"{provider_name} request failed with HTTP {response.status_code}")
+        detail = _format_http_error_detail(response, secrets)
+        message = f"{provider_name} request failed with HTTP {response.status_code}"
+        if detail:
+            message = f"{message}: {detail}"
+        raise ExtractorError(message)
 
     try:
         return response.json()

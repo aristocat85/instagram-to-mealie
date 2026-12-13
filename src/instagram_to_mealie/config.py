@@ -123,7 +123,7 @@ class AppSettings(BaseSettings):
     ollama_health_timeout_s: float = Field(default=5.0, gt=0)
     ollama_inference_timeout_s: float = Field(default=300.0, gt=0)
     gemini_api_key: SecretStr | None = None
-    gemini_model: str = "gemini-2.5-flash"
+    gemini_model: str = "gemini-flash-latest"
     gemini_base_url: str = "https://generativelanguage.googleapis.com"
     gemini_timeout_s: float = Field(default=60.0, gt=0)
     mealie_base_url: str
