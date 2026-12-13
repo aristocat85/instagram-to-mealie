@@ -27,8 +27,16 @@ class ExtractorError(AppError):
     """Base exception for recipe extraction errors."""
 
 
-class OllamaUnavailableError(ExtractorError):
+class LlmUnavailableError(ExtractorError):
+    """Raised when the remote LLM provider is unreachable or the configured model is missing."""
+
+
+class OllamaUnavailableError(LlmUnavailableError):
     """Raised when the remote Ollama host is unreachable or the configured model is missing."""
+
+
+class LlmRateLimitError(ExtractorError):
+    """Raised when the remote LLM provider rate-limits requests."""
 
 
 class ExporterError(AppError):

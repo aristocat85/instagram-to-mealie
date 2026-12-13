@@ -29,6 +29,13 @@ class PipelineMode(StrEnum):
     ONE_STEP = "one_step"
 
 
+class LlmProvider(StrEnum):
+    """Supported LLM extraction provider backends."""
+
+    OLLAMA = "ollama"
+    GEMINI = "gemini"
+
+
 class RawPost(BaseModel):
     """Raw post fetched from an upstream source before persistence or extraction."""
 
@@ -76,6 +83,20 @@ class ExtractionClassification(BaseModel):
     language: str = "unknown"
     reason: str | None = None
     title: str | None = None
+    description: str | None = None
+    prep_time: str | None = None
+    cook_time: str | None = None
+    total_time: str | None = None
+    servings: str | None = None
+    ingredients: list[str] = Field(default_factory=list)
+    instructions: list[str] = Field(default_factory=list)
+    tags: list[str] = Field(default_factory=list)
+
+
+class RecipeTranslation(BaseModel):
+    """Structured output schema produced during Step 2 recipe translation."""
+
+    title: str
     description: str | None = None
     prep_time: str | None = None
     cook_time: str | None = None

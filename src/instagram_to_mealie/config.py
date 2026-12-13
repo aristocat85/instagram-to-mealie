@@ -6,9 +6,16 @@ import json
 from contextvars import ContextVar
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any, Literal, Self
 
-from pydantic import Field, SecretStr, ValidationError, ValidationInfo, field_validator
+from pydantic import (
+    Field,
+    SecretStr,
+    ValidationError,
+    ValidationInfo,
+    field_validator,
+    model_validator,
+)
 from pydantic.fields import FieldInfo
 from pydantic_settings import (
     BaseSettings,
@@ -20,7 +27,7 @@ from pydantic_settings import (
 from instagram_to_mealie._validation import strip_non_empty, validate_http_url
 from instagram_to_mealie.exceptions import ConfigError
 from instagram_to_mealie.logging_utils import REDACTED_PLACEHOLDER
-from instagram_to_mealie.models import PipelineMode
+from instagram_to_mealie.models import LlmProvider, PipelineMode
 
 _DEFAULT_OPTIONS_PATH = Path("/data/options.json")
 
@@ -107,12 +114,18 @@ class AppSettings(BaseSettings):
     process_interval_seconds: int = Field(default=600, ge=1)
     max_retries: int = Field(default=3, ge=0)
     retry_backoff_minutes: int = Field(default=30, ge=1)
-    ollama_base_url: str
+    llm_provider: LlmProvider = LlmProvider.OLLAMA
+    llm_target_language: str | None = None
+    ollama_base_url: str | None = None
     ollama_model: str = "gemma3:4b"
     ollama_target_language: str = "de"
     ollama_pipeline_mode: PipelineMode = PipelineMode.TWO_STEP
     ollama_health_timeout_s: float = Field(default=5.0, gt=0)
     ollama_inference_timeout_s: float = Field(default=300.0, gt=0)
+    gemini_api_key: SecretStr | None = None
+    gemini_model: str = "gemini-2.5-flash"
+    gemini_base_url: str = "https://generativelanguage.googleapis.com"
+    gemini_timeout_s: float = Field(default=60.0, gt=0)
     mealie_base_url: str
     mealie_api_token: SecretStr
     mealie_default_tags: list[str] = Field(default_factory=lambda: ["instagram"])
@@ -123,12 +136,44 @@ class AppSettings(BaseSettings):
     log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR"] = "INFO"
     log_format: Literal["text", "json"] = "text"
 
-    @field_validator("ig_username", "ig_collection_name", "ollama_model", "ollama_target_language")
+    @field_validator(
+        "ig_username",
+        "ig_collection_name",
+        "ollama_model",
+        "ollama_target_language",
+        "gemini_model",
+    )
     @classmethod
     def _validate_non_empty_strings(cls, value: str, info: ValidationInfo) -> str:
         return strip_non_empty(value, info.field_name or "field")
 
-    @field_validator("ollama_base_url", "mealie_base_url")
+    @field_validator("llm_target_language")
+    @classmethod
+    def _validate_optional_non_empty_string(
+        cls,
+        value: str | None,
+        info: ValidationInfo,
+    ) -> str | None:
+        if value is None:
+            return None
+        return strip_non_empty(value, info.field_name or "llm_target_language")
+
+    @field_validator("ollama_base_url")
+    @classmethod
+    def _validate_optional_http_url(
+        cls,
+        value: str | None,
+        info: ValidationInfo,
+    ) -> str | None:
+        if value is None:
+            return None
+        return validate_http_url(
+            value,
+            info.field_name or "ollama_base_url",
+            strip_trailing_slash=True,
+        )
+
+    @field_validator("mealie_base_url", "gemini_base_url")
     @classmethod
     def _validate_urls(cls, value: str, info: ValidationInfo) -> str:
         return validate_http_url(
@@ -139,10 +184,29 @@ class AppSettings(BaseSettings):
 
     @field_validator("mealie_api_token")
     @classmethod
-    def _validate_api_token(cls, value: SecretStr) -> SecretStr:
-        if not value.get_secret_value().strip():
-            raise ValueError("mealie_api_token must not be empty or whitespace-only")
+    def _validate_api_token(cls, value: SecretStr, info: ValidationInfo) -> SecretStr:
+        strip_non_empty(value.get_secret_value(), info.field_name or "mealie_api_token")
         return value
+
+    @field_validator("gemini_api_key")
+    @classmethod
+    def _validate_optional_gemini_api_key(
+        cls,
+        value: SecretStr | None,
+        info: ValidationInfo,
+    ) -> SecretStr | None:
+        if value is None:
+            return None
+        strip_non_empty(value.get_secret_value(), info.field_name or "gemini_api_key")
+        return value
+
+    @model_validator(mode="after")
+    def _validate_provider_requirements(self) -> Self:
+        if self.llm_provider is LlmProvider.OLLAMA and self.ollama_base_url is None:
+            raise ValueError("ollama_base_url is required when llm_provider is 'ollama'")
+        if self.llm_provider is LlmProvider.GEMINI and self.gemini_api_key is None:
+            raise ValueError("gemini_api_key is required when llm_provider is 'gemini'")
+        return self
 
     @classmethod
     def settings_customise_sources(
@@ -192,10 +256,21 @@ class AppSettings(BaseSettings):
             else self.data_dir / "media_cache"
         )
 
+    @property
+    def resolved_target_language(self) -> str:
+        """Return the configured target language, preferring llm_target_language."""
+        return (
+            self.llm_target_language
+            if self.llm_target_language is not None
+            else self.ollama_target_language
+        )
+
     def safe_summary(self) -> dict[str, Any]:
         """Return a JSON-serializable summary of settings with secrets redacted."""
         summary = self.model_dump(mode="json")
         summary["mealie_api_token"] = REDACTED_PLACEHOLDER
+        if self.gemini_api_key is not None:
+            summary["gemini_api_key"] = REDACTED_PLACEHOLDER
         return summary
 
 

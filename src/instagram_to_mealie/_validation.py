@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from datetime import UTC, datetime
 from urllib.parse import urlparse
 
@@ -35,3 +36,10 @@ def validate_http_url(
     if parsed.scheme not in {"http", "https"} or not parsed.netloc:
         raise ValueError(f"{field_name} must be a valid http:// or https:// URL")
     return cleaned
+
+
+def validate_positive_timeout(value: float, field_name: str) -> float:
+    """Validate that `value` is a finite strictly positive timeout in seconds."""
+    if isinstance(value, bool) or math.isnan(value) or math.isinf(value) or value <= 0:
+        raise ValueError(f"{field_name} must be greater than 0")
+    return value
