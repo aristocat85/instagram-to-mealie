@@ -33,3 +33,11 @@ class OllamaUnavailableError(ExtractorError):
 
 class ExporterError(AppError):
     """Raised when exporting a recipe to the destination fails."""
+
+
+class StateError(AppError):
+    """Base exception for persistence and state-store errors."""
+
+
+class PostNotFoundError(StateError):
+    """Raised when transitioning or updating a media_id not found in the state store."""
