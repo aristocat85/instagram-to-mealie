@@ -25,6 +25,9 @@ dev = [
     "types-PyYAML>=6.0.12",
 ]
 
+[project.scripts]
+instagram-to-mealie = "instagram_to_mealie.cli:main"
+
 [tool.hatch.build.targets.wheel]
 packages = ["src/instagram_to_mealie"]
 
