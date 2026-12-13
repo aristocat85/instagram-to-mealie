@@ -209,7 +209,13 @@ def test_homeassistant_dockerfile_and_run_sh_contract() -> None:
     assert ha_dockerfile.is_file()
     dockerfile_content = ha_dockerfile.read_text(encoding="utf-8")
     assert "BUILD_FROM" in dockerfile_content
-    assert "run.sh" in dockerfile_content
+    assert "COPY run.sh /run.sh" in dockerfile_content
+    # HA Supervisor sets build context strictly to homeassistant/,
+    # so parent repo paths cannot be copied.
+    assert "COPY homeassistant/" not in dockerfile_content
+    assert "COPY src/" not in dockerfile_content
+    assert "COPY pyproject.toml" not in dockerfile_content
+    assert "git+https://github.com/aristocat85/instagram-to-mealie.git" in dockerfile_content
 
     run_sh = REPO_ROOT / "homeassistant" / "run.sh"
     assert run_sh.is_file()
