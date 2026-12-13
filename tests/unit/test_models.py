@@ -7,6 +7,8 @@ from enum import StrEnum
 from pathlib import Path
 
 import pytest
+from pydantic import ValidationError
+
 from instagram_to_mealie.models import (
     ExtractedRecipe,
     ExtractionClassification,
@@ -15,7 +17,6 @@ from instagram_to_mealie.models import (
     RawPost,
     StoredPost,
 )
-from pydantic import ValidationError
 
 
 class TestEnums:

@@ -44,6 +44,9 @@ src = ["src", "tests"]
 [tool.ruff.lint]
 select = ["E", "F", "I", "N", "UP", "B", "SIM", "RUF"]
 
+[tool.ruff.lint.isort]
+known-first-party = ["instagram_to_mealie"]
+
 [tool.mypy]
 python_version = "3.12"
 strict = true

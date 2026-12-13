@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import pytest
+
 from instagram_to_mealie.exceptions import (
     AppError,
     ConfigError,

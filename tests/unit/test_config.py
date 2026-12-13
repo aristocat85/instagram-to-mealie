@@ -7,10 +7,11 @@ import os
 from pathlib import Path
 
 import pytest
+from pydantic import SecretStr, ValidationError
+
 from instagram_to_mealie.config import AppSettings, load_settings
 from instagram_to_mealie.exceptions import ConfigError
 from instagram_to_mealie.models import PipelineMode
-from pydantic import SecretStr, ValidationError
 
 _SETTING_ENV_KEYS = {
     "ig_username",
