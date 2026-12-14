@@ -43,3 +43,10 @@ def validate_positive_timeout(value: float, field_name: str) -> float:
     if isinstance(value, bool) or math.isnan(value) or math.isinf(value) or value <= 0:
         raise ValueError(f"{field_name} must be greater than 0")
     return value
+
+
+def validate_min_int(value: int, field_name: str, *, min_value: int = 1) -> int:
+    """Validate that `value` is an integer >= `min_value` (rejecting booleans)."""
+    if isinstance(value, bool) or value < min_value:
+        raise ValueError(f"{field_name} must be >= {min_value}")
+    return value

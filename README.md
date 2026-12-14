@@ -171,11 +171,14 @@ Set `LLM_PROVIDER` to `ollama` (default) or `gemini`, and optionally set `LLM_TA
    LLM_PROVIDER=gemini
    GEMINI_API_KEY=your_gemini_api_key
    GEMINI_MODEL=gemini-flash-latest
+   GEMINI_FALLBACK_MODELS=["gemini-3.5-flash-lite"]
    LLM_TARGET_LANGUAGE=de
    ```
 
 - Uses Gemini's single-step structured JSON output (`responseJsonSchema`).
-- HTTP `429` responses map cleanly to rate-limit backoff without leaking your API key.
+- Optionally tries `GEMINI_FALLBACK_MODELS` in order on transient/rate-limit (`429`, `502`/`503`/`504`, connect errors) or `404` model errors.
+- Optionally set `LLM_FALLBACK_TO_OLLAMA=true` (with `OLLAMA_BASE_URL` configured) to fall back to a healthy remote Ollama instance if Gemini is rate-limited or unreachable.
+- If all models/providers are rate-limited, posts are deferred by `RATE_LIMIT_BACKOFF_MINUTES` (default `360`) without incrementing `retry_count`, and API keys are never leaked in logs.
 
 ### Option B: Remote Ollama
 
@@ -221,9 +224,11 @@ Set `LLM_PROVIDER` to `ollama` (default) or `gemini`, and optionally set `LLM_TA
 | `PROCESS_INTERVAL_SECONDS` | `600` | Seconds between recipe processing cycles (`>= 1`) |
 | `MAX_RETRIES` | `3` | Max failed attempts before marking `FAILED_PERMANENT` (`>= 0`) |
 | `RETRY_BACKOFF_MINUTES` | `30` | Base retry backoff in minutes (`>= 1`) |
+| `RATE_LIMIT_BACKOFF_MINUTES` | `360` | Cooldown in minutes after LLM `429` rate limit (`>= 1`, preserves `retry_count`) |
 | `LLM_PROVIDER` | `ollama` | LLM backend: `ollama` or `gemini` |
 | `LLM_TARGET_LANGUAGE` | `None` (falls back to `OLLAMA_TARGET_LANGUAGE`) | Target language for extracted recipes (e.g., `de`, `en`) |
-| `OLLAMA_BASE_URL` | `None` *(required if `ollama`)* | Base URL of remote Ollama instance |
+| `LLM_FALLBACK_TO_OLLAMA` | `false` | Fall back from Gemini to Ollama on rate limits or unavailability |
+| `OLLAMA_BASE_URL` | `None` *(required if `ollama` or `LLM_FALLBACK_TO_OLLAMA=true`)* | Base URL of remote Ollama instance |
 | `OLLAMA_MODEL` | `gemma3:4b` | Ollama model name |
 | `OLLAMA_TARGET_LANGUAGE` | `de` | Default target language |
 | `OLLAMA_PIPELINE_MODE` | `two_step` | Ollama extraction mode: `two_step` or `one_step` |
@@ -231,6 +236,7 @@ Set `LLM_PROVIDER` to `ollama` (default) or `gemini`, and optionally set `LLM_TA
 | `OLLAMA_INFERENCE_TIMEOUT_S` | `300.0` | Timeout in seconds for Ollama inference (`> 0`) |
 | `GEMINI_API_KEY` | `None` *(required if `gemini`)* | Google Gemini API key |
 | `GEMINI_MODEL` | `gemini-flash-latest` | Gemini model ID |
+| `GEMINI_FALLBACK_MODELS` | `[]` | Ordered fallback Gemini model IDs tried on `429`/`404`/`5xx` |
 | `GEMINI_BASE_URL` | `https://generativelanguage.googleapis.com` | Gemini API base URL |
 | `GEMINI_TIMEOUT_S` | `60.0` | Timeout in seconds for Gemini requests (`> 0`) |
 | `MEALIE_BASE_URL` | *(required)* | Base URL of your Mealie instance |

@@ -10,9 +10,11 @@ from typing import Protocol, runtime_checkable
 
 from pydantic import BaseModel
 
+from instagram_to_mealie._validation import validate_min_int
 from instagram_to_mealie.exceptions import (
     ExporterError,
     ExtractorError,
+    LlmRateLimitError,
     LlmUnavailableError,
 )
 from instagram_to_mealie.exporters.base import RecipeExporter
@@ -34,6 +36,10 @@ class AppStateStore(StateStore, Protocol):
 
     def clear_image_path(self, media_id: str) -> None:
         """Clear the cached image path for a stored post."""
+        ...
+
+    def mark_rate_limited(self, media_id: str, error: str, cooldown_minutes: int) -> None:
+        """Record a rate-limit failure with cooldown without incrementing retry_count."""
         ...
 
 
@@ -135,6 +141,33 @@ def _handle_process_error(
     )
 
 
+def _handle_rate_limit_error(
+    store: AppStateStore,
+    media_id: str,
+    exc: LlmRateLimitError,
+    *,
+    rate_limit_backoff_minutes: int,
+) -> ProcessCycleResult:
+    """Defer a rate-limited post with cooldown while preserving its retry_count."""
+    error_text = str(exc)
+    store.mark_rate_limited(
+        media_id,
+        error=error_text,
+        cooldown_minutes=rate_limit_backoff_minutes,
+    )
+    logger.warning(
+        "Post %s rate-limited; deferred for %d minute(s) without incrementing retries: %s",
+        media_id,
+        rate_limit_backoff_minutes,
+        error_text,
+    )
+    return ProcessCycleResult(
+        outcome=ProcessOutcome.FAILED,
+        media_id=media_id,
+        error=error_text,
+    )
+
+
 def run_sync_cycle(
     source: PostSource,
     store: AppStateStore,
@@ -142,8 +175,7 @@ def run_sync_cycle(
     fetch_limit: int,
 ) -> SyncCycleResult:
     """Fetch new posts from `source` and enqueue unseen items into `store`."""
-    if fetch_limit < 1:
-        raise ValueError("fetch_limit must be at least 1")
+    validate_min_int(fetch_limit, "fetch_limit", min_value=1)
 
     known_ids = store.known_media_ids()
     posts = source.fetch_new_posts(known_media_ids=known_ids, limit=fetch_limit)
@@ -177,9 +209,12 @@ def run_process_cycle(
     *,
     max_retries: int,
     retry_backoff_minutes: int,
+    rate_limit_backoff_minutes: int = 360,
     now: datetime | None = None,
 ) -> ProcessCycleResult:
     """Process the next eligible pending or retryable post through extraction and export."""
+    validate_min_int(rate_limit_backoff_minutes, "rate_limit_backoff_minutes", min_value=1)
+
     pending = store.get_next_pending(now=now)
     if pending is None:
         logger.debug("Process cycle idle: no eligible posts")
@@ -217,6 +252,13 @@ def run_process_cycle(
             outcome=ProcessOutcome.PROCESSED,
             media_id=pending.media_id,
             mealie_slug=slug,
+        )
+    except LlmRateLimitError as exc:
+        return _handle_rate_limit_error(
+            store,
+            pending.media_id,
+            exc,
+            rate_limit_backoff_minutes=rate_limit_backoff_minutes,
         )
     except LlmUnavailableError as exc:
         # Return post to PENDING without incrementing retry_count when LLM is unreachable.

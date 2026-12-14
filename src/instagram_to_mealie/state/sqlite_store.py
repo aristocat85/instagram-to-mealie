@@ -10,7 +10,7 @@ from pathlib import Path
 from types import TracebackType
 from typing import cast
 
-from instagram_to_mealie._validation import normalize_utc, strip_non_empty
+from instagram_to_mealie._validation import normalize_utc, strip_non_empty, validate_min_int
 from instagram_to_mealie.exceptions import PostNotFoundError, StateError
 from instagram_to_mealie.models import PostStatus, RawPost, StoredPost
 
@@ -251,10 +251,8 @@ class SqliteStateStore:
         retry_backoff_minutes: int,
     ) -> PostStatus:
         """Record failure, schedule exponential retry or mark permanent failure."""
-        if max_retries < 0:
-            raise ValueError("max_retries must be >= 0")
-        if retry_backoff_minutes < 1:
-            raise ValueError("retry_backoff_minutes must be >= 1")
+        validate_min_int(max_retries, "max_retries", min_value=0)
+        validate_min_int(retry_backoff_minutes, "retry_backoff_minutes", min_value=1)
 
         with self._transaction(f"Failed to mark post '{media_id}' as failed") as conn:
             row = conn.execute(
@@ -292,6 +290,31 @@ class SqliteStateStore:
             )
 
         return new_status
+
+    def mark_rate_limited(self, media_id: str, error: str, cooldown_minutes: int) -> None:
+        """Record a rate-limit cooldown without incrementing retry_count."""
+        validate_min_int(cooldown_minutes, "cooldown_minutes", min_value=1)
+
+        now_utc = _now_utc()
+        next_retry_at = now_utc + timedelta(minutes=cooldown_minutes)
+        self._execute_update_for_media(
+            """
+            UPDATE posts
+            SET status = ?,
+                last_error = ?,
+                next_retry_at = ?,
+                updated_at = ?
+            WHERE media_id = ?;
+            """,
+            (
+                PostStatus.FAILED.value,
+                error,
+                _format_utc(next_retry_at),
+                _format_utc(now_utc),
+                media_id,
+            ),
+            media_id,
+        )
 
     def recover_interrupted(self) -> int:
         """Reset PROCESSING posts back to PENDING without modifying retry_count."""

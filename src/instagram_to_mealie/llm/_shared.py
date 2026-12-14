@@ -86,15 +86,21 @@ def post_llm_json(
         raise ExtractorError(message) from (None if secrets else exc)
 
     if response.status_code == 429:
-        raise LlmRateLimitError(f"{provider_name} rate limited request (HTTP 429)")
+        raise LlmRateLimitError(
+            f"{provider_name} rate limited request (HTTP 429)",
+            status_code=429,
+        )
     if response.status_code in unavailable_status_codes:
-        raise unavailable_error_cls(f"{provider_name} unavailable with HTTP {response.status_code}")
+        raise unavailable_error_cls(
+            f"{provider_name} unavailable with HTTP {response.status_code}",
+            status_code=response.status_code,
+        )
     if not response.is_success:
         detail = _format_http_error_detail(response, secrets)
         message = f"{provider_name} request failed with HTTP {response.status_code}"
         if detail:
             message = f"{message}: {detail}"
-        raise ExtractorError(message)
+        raise ExtractorError(message, status_code=response.status_code)
 
     try:
         return response.json()

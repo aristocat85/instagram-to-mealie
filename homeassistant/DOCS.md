@@ -50,9 +50,12 @@ Open the add-on **Configuration** tab in Home Assistant and set the required opt
 | `ig_collection_name` | Exact name of the Saved Collection to sync (e.g., `Rezepte`). |
 | `ig_session_file` | Optional path to `session.json` (defaults to `/data/session.json`; set `/config/session.json` when using `addon_config:rw`). |
 | `llm_provider` | `ollama` (default) or `gemini`. |
-| `ollama_base_url` | Required when `llm_provider: ollama` (e.g., `http://192.168.1.50:11434`). |
+| `ollama_base_url` | Required when `llm_provider: ollama` or `llm_fallback_to_ollama: true` (e.g., `http://192.168.1.50:11434`). |
 | `gemini_api_key` | Required when `llm_provider: gemini`. |
 | `gemini_model` | Defaults to `gemini-flash-latest`. |
+| `gemini_fallback_models` | Optional ordered list of fallback Gemini model IDs tried on `429`, `404`, or `5xx`/connectivity errors (e.g., `["gemini-3.5-flash-lite"]`). |
+| `llm_fallback_to_ollama` | Set `true` to fall back from Gemini to remote Ollama when Gemini hits rate limits or is unavailable (requires `ollama_base_url`). |
+| `rate_limit_backoff_minutes` | Cooldown in minutes before retrying a post after an LLM `429` rate limit (`>= 1`, default `360`). Rate-limit cooldowns do not consume `max_retries`. |
 | `mealie_base_url` | Base URL of your Mealie server (e.g., `http://192.168.1.20:9000`). |
 | `mealie_api_token` | Mealie Bearer API token. |
 | `llm_target_language` | Optional unified target language override (falls back to `ollama_target_language`, default `de`). |
@@ -65,3 +68,4 @@ Start the add-on and open the **Log** tab:
 - Secrets (`mealie_api_token`, `gemini_api_key`) are automatically redacted from all logs.
 - The **Sync cycle** runs on `ig_sync_interval_hours` (default `24`), fetches new posts up to the first known shortcode, and caches cover images locally.
 - The **Process cycle** runs on `process_interval_seconds` (default `600`), checks LLM health (skipping quietly without counting retries if a remote Ollama host is offline), extracts structured Schema.org recipe data, and uploads the recipe + cover image to Mealie.
+- If Gemini hits rate limits (`429`), configured `gemini_fallback_models` (and optionally Ollama when `llm_fallback_to_ollama: true` and healthy) are tried first; if all backends are exhausted, the post waits for `rate_limit_backoff_minutes` without burning `max_retries`.

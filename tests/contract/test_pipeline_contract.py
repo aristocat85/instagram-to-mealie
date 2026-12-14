@@ -114,11 +114,18 @@ def test_app_state_store_protocol_conformance_and_sqlite_store() -> None:
     # StateStore in state/base.py must remain unchanged without AppStateStore-only methods.
     assert not hasattr(StateStore, "known_media_ids")
     assert not hasattr(StateStore, "clear_image_path")
+    assert not hasattr(StateStore, "mark_rate_limited")
 
     assert list(inspect.signature(app_state_store_cls.known_media_ids).parameters) == ["self"]
     assert list(inspect.signature(app_state_store_cls.clear_image_path).parameters) == [
         "self",
         "media_id",
+    ]
+    assert list(inspect.signature(app_state_store_cls.mark_rate_limited).parameters) == [
+        "self",
+        "media_id",
+        "error",
+        "cooldown_minutes",
     ]
 
     plain_store = _StateStoreOnly()
@@ -176,10 +183,12 @@ def test_pipeline_function_signatures() -> None:
         "exporter",
         "max_retries",
         "retry_backoff_minutes",
+        "rate_limit_backoff_minutes",
         "now",
     ]
-    for kw_name in ("max_retries", "retry_backoff_minutes", "now"):
+    for kw_name in ("max_retries", "retry_backoff_minutes", "rate_limit_backoff_minutes", "now"):
         assert proc_sig.parameters[kw_name].kind is inspect.Parameter.KEYWORD_ONLY
+    assert proc_sig.parameters["rate_limit_backoff_minutes"].default == 360
     assert proc_sig.parameters["now"].default is None
 
 
@@ -200,6 +209,7 @@ def test_scheduler_public_signatures() -> None:
         "fetch_limit",
         "max_retries",
         "retry_backoff_minutes",
+        "rate_limit_backoff_minutes",
         "clock",
         "sleep_fn",
     ]
@@ -209,10 +219,12 @@ def test_scheduler_public_signatures() -> None:
         "fetch_limit",
         "max_retries",
         "retry_backoff_minutes",
+        "rate_limit_backoff_minutes",
         "clock",
         "sleep_fn",
     ):
         assert init_sig.parameters[kw_name].kind is inspect.Parameter.KEYWORD_ONLY
+    assert init_sig.parameters["rate_limit_backoff_minutes"].default == 360
     assert init_sig.parameters["clock"].default is time.monotonic
     assert init_sig.parameters["sleep_fn"].default is time.sleep
 

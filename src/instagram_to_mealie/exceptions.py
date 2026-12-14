@@ -26,6 +26,10 @@ class SourceAuthError(SourceError):
 class ExtractorError(AppError):
     """Base exception for recipe extraction errors."""
 
+    def __init__(self, *args: object, status_code: int | None = None) -> None:
+        super().__init__(*args)
+        self.status_code = status_code
+
 
 class LlmUnavailableError(ExtractorError):
     """Raised when the remote LLM provider is unreachable or the configured model is missing."""

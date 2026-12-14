@@ -261,6 +261,7 @@ def _handle_run(
             fetch_limit=settings.ig_fetch_limit_per_sync,
             max_retries=settings.max_retries,
             retry_backoff_minutes=settings.retry_backoff_minutes,
+            rate_limit_backoff_minutes=settings.rate_limit_backoff_minutes,
         )
         with _shutdown_signal_event() as stop_event:
             scheduler.run_forever(stop_event=stop_event)
@@ -308,6 +309,7 @@ def _handle_process_once(
             runtime.exporter,
             max_retries=settings.max_retries,
             retry_backoff_minutes=settings.retry_backoff_minutes,
+            rate_limit_backoff_minutes=settings.rate_limit_backoff_minutes,
         )
         if result.outcome in (ProcessOutcome.FAILED, ProcessOutcome.FAILED_PERMANENT):
             return 1

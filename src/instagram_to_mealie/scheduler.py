@@ -8,6 +8,7 @@ import threading
 import time
 from collections.abc import Callable
 
+from instagram_to_mealie._validation import validate_min_int
 from instagram_to_mealie.exceptions import SourceError
 from instagram_to_mealie.exporters.base import RecipeExporter
 from instagram_to_mealie.llm.base import RecipeExtractor
@@ -45,6 +46,7 @@ class DualCycleScheduler:
         fetch_limit: int,
         max_retries: int,
         retry_backoff_minutes: int,
+        rate_limit_backoff_minutes: int = 360,
         clock: Callable[[], float] = time.monotonic,
         sleep_fn: Callable[[float], None] = time.sleep,
     ) -> None:
@@ -57,16 +59,14 @@ class DualCycleScheduler:
         self._process_interval_s = _validate_positive_interval(
             process_interval_s, "process_interval_s"
         )
-        if fetch_limit < 1:
-            raise ValueError("fetch_limit must be >= 1")
-        if max_retries < 0:
-            raise ValueError("max_retries must be >= 0")
-        if retry_backoff_minutes < 1:
-            raise ValueError("retry_backoff_minutes must be >= 1")
-
-        self._fetch_limit = fetch_limit
-        self._max_retries = max_retries
-        self._retry_backoff_minutes = retry_backoff_minutes
+        self._fetch_limit = validate_min_int(fetch_limit, "fetch_limit", min_value=1)
+        self._max_retries = validate_min_int(max_retries, "max_retries", min_value=0)
+        self._retry_backoff_minutes = validate_min_int(
+            retry_backoff_minutes, "retry_backoff_minutes", min_value=1
+        )
+        self._rate_limit_backoff_minutes = validate_min_int(
+            rate_limit_backoff_minutes, "rate_limit_backoff_minutes", min_value=1
+        )
         self._clock = clock
         self._sleep_fn = sleep_fn
 
@@ -95,6 +95,7 @@ class DualCycleScheduler:
                 self._exporter,
                 max_retries=self._max_retries,
                 retry_backoff_minutes=self._retry_backoff_minutes,
+                rate_limit_backoff_minutes=self._rate_limit_backoff_minutes,
             )
         except Exception:
             logger.exception("Process cycle failed with unexpected error")
@@ -137,8 +138,8 @@ class DualCycleScheduler:
         stop_event: threading.Event | None = None,
     ) -> None:
         """Recover interrupted work and loop until `max_iterations` or `stop_event`."""
-        if max_iterations is not None and max_iterations < 1:
-            raise ValueError("max_iterations must be >= 1")
+        if max_iterations is not None:
+            validate_min_int(max_iterations, "max_iterations", min_value=1)
 
         recovered = self._store.recover_interrupted()
         if recovered > 0:

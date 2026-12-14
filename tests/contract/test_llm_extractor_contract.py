@@ -248,6 +248,7 @@ def test_gemini_extractor_protocol_and_signature_contract() -> None:
         "self",
         "api_key",
         "model",
+        "fallback_models",
         "target_language",
         "base_url",
         "timeout_s",
@@ -256,6 +257,8 @@ def test_gemini_extractor_protocol_and_signature_contract() -> None:
     ]
     assert params["model"].kind is inspect.Parameter.KEYWORD_ONLY
     assert params["model"].default == "gemini-flash-latest"
+    assert params["fallback_models"].kind is inspect.Parameter.KEYWORD_ONLY
+    assert params["fallback_models"].default == ()
     assert params["target_language"].kind is inspect.Parameter.KEYWORD_ONLY
     assert params["target_language"].default == "de"
     assert params["base_url"].kind is inspect.Parameter.KEYWORD_ONLY

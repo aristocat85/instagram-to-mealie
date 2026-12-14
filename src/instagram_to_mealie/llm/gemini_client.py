@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import logging
+from collections.abc import Sequence
 from typing import Any
 
 import httpx
@@ -12,7 +14,11 @@ from instagram_to_mealie._validation import (
     validate_http_url,
     validate_positive_timeout,
 )
-from instagram_to_mealie.exceptions import ExtractorError
+from instagram_to_mealie.exceptions import (
+    ExtractorError,
+    LlmRateLimitError,
+    LlmUnavailableError,
+)
 from instagram_to_mealie.llm._shared import (
     HttpClientLifecycleMixin,
     build_extracted_recipe,
@@ -25,6 +31,29 @@ from instagram_to_mealie.models import (
     ExtractionClassification,
     RawPost,
 )
+
+logger = logging.getLogger(__name__)
+
+
+def _normalize_fallback_models(
+    fallback_models: Sequence[str],
+    *,
+    primary_model: str,
+) -> tuple[str, ...]:
+    """Validate, strip, and deduplicate fallback model names excluding the primary model."""
+    seen: set[str] = {primary_model}
+    normalized: list[str] = []
+    for idx, entry in enumerate(fallback_models):
+        cleaned = strip_non_empty(entry, f"fallback_models[{idx}]")
+        if cleaned not in seen:
+            seen.add(cleaned)
+            normalized.append(cleaned)
+    return tuple(normalized)
+
+
+def _is_fallback_eligible(exc: ExtractorError) -> bool:
+    """Return True if an extraction error should trigger model fallback."""
+    return isinstance(exc, (LlmRateLimitError, LlmUnavailableError)) or exc.status_code == 404
 
 
 def _extract_candidate_text(payload: Any) -> str:
@@ -60,6 +89,7 @@ class GeminiRecipeExtractor(HttpClientLifecycleMixin):
         api_key: SecretStr | str,
         *,
         model: str = "gemini-flash-latest",
+        fallback_models: Sequence[str] = (),
         target_language: str = "de",
         base_url: str = "https://generativelanguage.googleapis.com",
         timeout_s: float = 60.0,
@@ -70,6 +100,10 @@ class GeminiRecipeExtractor(HttpClientLifecycleMixin):
         raw_key = api_key.get_secret_value() if isinstance(api_key, SecretStr) else api_key
         self._api_key = SecretStr(strip_non_empty(raw_key, "api_key"))
         self._model = strip_non_empty(model, "model")
+        self._fallback_models = _normalize_fallback_models(
+            fallback_models,
+            primary_model=self._model,
+        )
         self._target_language = strip_non_empty(target_language, "target_language")
         self._base_url = validate_http_url(base_url, "base_url", strip_trailing_slash=True)
         self._timeout_s = validate_positive_timeout(timeout_s, "timeout_s")
@@ -82,44 +116,38 @@ class GeminiRecipeExtractor(HttpClientLifecycleMixin):
     def _secrets(self) -> tuple[str, ...]:
         return (self._api_key.get_secret_value(),)
 
+    def _candidate_models(self) -> tuple[str, ...]:
+        return (self._model, *self._fallback_models)
+
     def check_health(self) -> bool:
-        """Return True if Gemini responds HTTP 200 for the configured model metadata endpoint."""
+        """Return True if Gemini responds HTTP 200 for the primary or any fallback model."""
         if self._client.is_closed:
             return False
 
-        try:
-            response = self._client.get(
-                f"{self._base_url}/v1beta/models/{self._model}",
-                headers=self._auth_headers(),
-                timeout=self._health_timeout_s,
-            )
-        except httpx.HTTPError:
-            return False
+        for model_name in self._candidate_models():
+            try:
+                response = self._client.get(
+                    f"{self._base_url}/v1beta/models/{model_name}",
+                    headers=self._auth_headers(),
+                    timeout=self._health_timeout_s,
+                )
+            except httpx.HTTPError:
+                continue
 
-        return response.status_code == 200
+            if response.status_code == 200:
+                return True
 
-    def extract(self, post: RawPost) -> ExtractedRecipe | None:
-        """Extract a structured recipe from `post`, or return None if not a recipe."""
-        if not post.caption.strip():
-            return None
+        return False
 
-        prompt = build_single_step_prompt(
-            post.caption,
-            target_language=self._target_language,
-            author=post.author,
-        )
-        body = {
-            "contents": [{"parts": [{"text": prompt}]}],
-            "generationConfig": {
-                "temperature": 0,
-                "responseMimeType": "application/json",
-                "responseJsonSchema": ExtractionClassification.model_json_schema(),
-            },
-        }
-        secrets = self._secrets()
+    def _extract_with_model(
+        self,
+        model_name: str,
+        body: dict[str, Any],
+        secrets: tuple[str, ...],
+    ) -> ExtractedRecipe | None:
         payload = post_llm_json(
             self._client,
-            f"{self._base_url}/v1beta/models/{self._model}:generateContent",
+            f"{self._base_url}/v1beta/models/{model_name}:generateContent",
             json_body=body,
             timeout_s=self._timeout_s,
             provider_name="Gemini",
@@ -141,3 +169,49 @@ class GeminiRecipeExtractor(HttpClientLifecycleMixin):
             classification,
             source_language=classification.language,
         )
+
+    def extract(self, post: RawPost) -> ExtractedRecipe | None:
+        """Extract a structured recipe from `post`, or return None if not a recipe."""
+        if not post.caption.strip():
+            return None
+
+        prompt = build_single_step_prompt(
+            post.caption,
+            target_language=self._target_language,
+            author=post.author,
+        )
+        body = {
+            "contents": [{"parts": [{"text": prompt}]}],
+            "generationConfig": {
+                "temperature": 0,
+                "responseMimeType": "application/json",
+                "responseJsonSchema": ExtractionClassification.model_json_schema(),
+            },
+        }
+        secrets = self._secrets()
+        models = self._candidate_models()
+        rate_limit_error: LlmRateLimitError | None = None
+        last_error: ExtractorError | None = None
+
+        for idx, model_name in enumerate(models):
+            try:
+                return self._extract_with_model(model_name, body, secrets)
+            except ExtractorError as exc:
+                if not _is_fallback_eligible(exc):
+                    raise
+                if isinstance(exc, LlmRateLimitError) and rate_limit_error is None:
+                    rate_limit_error = exc
+                last_error = exc
+                if idx + 1 < len(models):
+                    logger.warning(
+                        "Gemini model '%s' failed (%s); falling back to '%s'",
+                        model_name,
+                        exc,
+                        models[idx + 1],
+                    )
+
+        if rate_limit_error is not None:
+            raise rate_limit_error
+        if last_error is not None:
+            raise last_error
+        raise ExtractorError("No Gemini models available for extraction")

@@ -1,5 +1,5 @@
 name: Instagram to Mealie
-version: "0.1.0"
+version: "0.2.0"
 slug: instagram_to_mealie
 description: Sync saved Instagram recipe posts to Mealie using Ollama or Google Gemini.
 url: https://github.com/aristocat85/instagram-to-mealie
@@ -19,13 +19,16 @@ options:
   process_interval_seconds: 600
   max_retries: 3
   retry_backoff_minutes: 30
+  rate_limit_backoff_minutes: 360
   llm_provider: ollama
+  llm_fallback_to_ollama: false
   ollama_model: gemma3:4b
   ollama_target_language: de
   ollama_pipeline_mode: two_step
   ollama_health_timeout_s: 5.0
   ollama_inference_timeout_s: 300.0
   gemini_model: gemini-flash-latest
+  gemini_fallback_models: []
   gemini_base_url: https://generativelanguage.googleapis.com
   gemini_timeout_s: 60.0
   mealie_base_url: ""
@@ -45,8 +48,10 @@ schema:
   process_interval_seconds: int(1,)
   max_retries: int(0,)
   retry_backoff_minutes: int(1,)
+  rate_limit_backoff_minutes: int(1,)
   llm_provider: list(ollama|gemini)
   llm_target_language: str?
+  llm_fallback_to_ollama: bool
   ollama_base_url: url?
   ollama_model: str
   ollama_target_language: str
@@ -55,6 +60,8 @@ schema:
   ollama_inference_timeout_s: float(1,)
   gemini_api_key: password?
   gemini_model: str
+  gemini_fallback_models:
+    - str
   gemini_base_url: url
   gemini_timeout_s: float(0.1,)
   mealie_base_url: url

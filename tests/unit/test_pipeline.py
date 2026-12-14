@@ -13,7 +13,6 @@ import pytest
 from instagram_to_mealie.exceptions import (
     ExporterError,
     ExtractorError,
-    LlmRateLimitError,
     LlmUnavailableError,
     OllamaUnavailableError,
     SourceAuthError,
@@ -468,7 +467,6 @@ class TestRunProcessCycle:
         ("stage", "exc"),
         [
             ("extract", ExtractorError("invalid json schema")),
-            ("extract", LlmRateLimitError("gemini quota exceeded")),
             ("extract", ValueError("malformed recipe field")),
             ("export", ExporterError("mealie returned 502")),
             ("export", ValueError("invalid slug")),
@@ -513,7 +511,6 @@ class TestRunProcessCycle:
         ("stage", "exc"),
         [
             ("extract", ExtractorError("permanent parse failure")),
-            ("extract", LlmRateLimitError("rate limited out")),
             ("export", ExporterError("mealie rejected recipe")),
         ],
     )
