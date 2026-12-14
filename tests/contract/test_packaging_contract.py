@@ -4,12 +4,15 @@ from __future__ import annotations
 
 import json
 import os
+import re
+import tomllib
 from pathlib import Path
 from typing import Any
 
 import pytest
 import yaml
 
+import instagram_to_mealie
 from instagram_to_mealie.config import AppSettings, load_settings
 from instagram_to_mealie.models import LlmProvider
 
@@ -64,6 +67,18 @@ def test_repository_yaml_contract() -> None:
         assert data[key].strip(), f"repository.yaml.{key} must be non-empty"
 
     assert data["url"] == "https://github.com/aristocat85/instagram-to-mealie"
+
+
+def test_project_versions_are_synchronized_semver() -> None:
+    """pyproject.toml, package __version__, and homeassistant/config.yaml share one SemVer."""
+    pyproject_data = tomllib.loads((REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+    pyproject_version = pyproject_data["project"]["version"]
+    ha_version = _load_yaml_mapping(REPO_ROOT / "homeassistant" / "config.yaml")["version"]
+    pkg_version = instagram_to_mealie.__version__
+
+    assert re.fullmatch(r"\d+\.\d+\.\d+", pyproject_version)
+    assert pkg_version == pyproject_version
+    assert ha_version == pyproject_version
 
 
 def test_homeassistant_config_yaml_contract() -> None:

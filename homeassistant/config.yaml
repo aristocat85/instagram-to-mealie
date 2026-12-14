@@ -1,5 +1,5 @@
 name: Instagram to Mealie
-version: "0.2.0"
+version: "0.3.0"
 slug: instagram_to_mealie
 description: Sync saved Instagram recipe posts to Mealie using Ollama or Google Gemini.
 url: https://github.com/aristocat85/instagram-to-mealie
