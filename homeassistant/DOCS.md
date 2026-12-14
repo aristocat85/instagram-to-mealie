@@ -69,3 +69,20 @@ Start the add-on and open the **Log** tab:
 - The **Sync cycle** runs on `ig_sync_interval_hours` (default `24`), fetches new posts up to the first known shortcode, and caches cover images locally.
 - The **Process cycle** runs on `process_interval_seconds` (default `600`), checks LLM health (skipping quietly without counting retries if a remote Ollama host is offline), extracts structured Schema.org recipe data, and uploads the recipe + cover image to Mealie.
 - If Gemini hits rate limits (`429`), configured `gemini_fallback_models` (and optionally Ollama when `llm_fallback_to_ollama: true` and healthy) are tried first; if all backends are exhausted, the post waits for `rate_limit_backoff_minutes` without burning `max_retries`.
+
+---
+
+## Resetting Permanently Failed Posts
+
+Posts that exhaust `max_retries` transition to `FAILED_PERMANENT`. After fixing the underlying issue, reset them back to `PENDING` inside the add-on/container via:
+
+```bash
+instagram-to-mealie reset-failed
+```
+
+Or pass an explicit database path (or invoke the standalone script `scripts/reset_failed_permanent.py`, which accepts `--sqlite-path`, `--options-path`, `--env-file`, and `--no-env-file` in any order):
+
+```bash
+instagram-to-mealie reset-failed --sqlite-path /data/state.sqlite
+python3 scripts/reset_failed_permanent.py --sqlite-path /data/state.sqlite
+```

@@ -17,7 +17,7 @@ from types import FrameType
 from urllib.parse import unquote
 
 from instagram_to_mealie.config import AppSettings, load_settings
-from instagram_to_mealie.exceptions import AppError, ConfigError
+from instagram_to_mealie.exceptions import AppError, ConfigError, StateError
 from instagram_to_mealie.exporters.base import RecipeExporter
 from instagram_to_mealie.exporters.mealie_client import MealieRecipeExporter
 from instagram_to_mealie.llm.base import RecipeExtractor
@@ -161,6 +161,17 @@ def _build_parser() -> argparse.ArgumentParser:
         "--session-id",
         default=None,
         help="Instagram sessionid browser cookie value (alternative to username/password)",
+    )
+
+    reset_failed_parser = subparsers.add_parser(
+        "reset-failed",
+        help="Reset all FAILED_PERMANENT posts back to PENDING",
+    )
+    reset_failed_parser.add_argument(
+        "--sqlite-path",
+        type=Path,
+        default=None,
+        help="Path to the SQLite state database (defaults to configured sqlite_path)",
     )
     return parser
 
@@ -421,6 +432,37 @@ def _handle_login(
     )
 
 
+def _handle_reset_failed(
+    args: argparse.Namespace,
+    options_path: Path,
+    env_file: Path | None,
+) -> int:
+    """Reset FAILED_PERMANENT posts back to PENDING in the SQLite state store."""
+    sqlite_path: Path | None = args.sqlite_path
+    if sqlite_path is None:
+        settings = _load_settings_or_report(options_path, env_file)
+        if settings is None:
+            return 1
+        sqlite_path = settings.resolved_sqlite_path
+
+    if not sqlite_path.exists():
+        print(f"SQLite state database does not exist: {sqlite_path}", file=sys.stderr)
+        return 1
+    if not sqlite_path.is_file():
+        print(f"SQLite state path is not a file: {sqlite_path}", file=sys.stderr)
+        return 1
+
+    try:
+        with SqliteStateStore(sqlite_path) as store:
+            count = store.reset_failed_permanent()
+    except StateError as exc:
+        print(f"Failed to reset permanently failed posts: {exc}", file=sys.stderr)
+        return 1
+
+    print(f"Reset {count} FAILED_PERMANENT post(s) to PENDING.")
+    return 0
+
+
 def main(
     argv: Sequence[str] | None = None,
     *,
@@ -428,7 +470,7 @@ def main(
     login_fn: Callable[..., Path] = login_and_save_session,
     session_id_login_fn: Callable[[str, Path], Path] = login_by_session_id_and_save_session,
 ) -> int:
-    """CLI entrypoint supporting `run`, `sync-once`, `process-once`, and `login`."""
+    """CLI entrypoint supporting `run`, `sync-once`, `process-once`, `login`, and `reset-failed`."""
     parser = _build_parser()
     args = parser.parse_args(list(argv) if argv is not None else None)
 
@@ -437,6 +479,8 @@ def main(
 
     if args.command == "login":
         return _handle_login(args, options_path, env_file, login_fn, session_id_login_fn)
+    if args.command == "reset-failed":
+        return _handle_reset_failed(args, options_path, env_file)
 
     settings = _load_and_configure(options_path, env_file)
     if settings is None:

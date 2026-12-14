@@ -329,6 +329,27 @@ class SqliteStateStore:
             )
         return cursor.rowcount
 
+    def reset_failed_permanent(self) -> int:
+        """Reset FAILED_PERMANENT posts back to PENDING and clear retry state."""
+        with self._transaction("Failed to reset permanently failed posts") as conn:
+            cursor = conn.execute(
+                """
+                UPDATE posts
+                SET status = ?,
+                    retry_count = 0,
+                    last_error = NULL,
+                    next_retry_at = NULL,
+                    updated_at = ?
+                WHERE status = ?;
+                """,
+                (
+                    PostStatus.PENDING.value,
+                    _format_utc(_now_utc()),
+                    PostStatus.FAILED_PERMANENT.value,
+                ),
+            )
+        return cursor.rowcount
+
     def clear_image_path(self, media_id: str) -> None:
         """Clear image_path for a stored post and update updated_at."""
         self._execute_update_for_media(

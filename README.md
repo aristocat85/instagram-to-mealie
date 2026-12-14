@@ -212,6 +212,28 @@ Set `LLM_PROVIDER` to `ollama` (default) or `gemini`, and optionally set `LLM_TA
 
 ---
 
+## Resetting Permanently Failed Posts
+
+Posts that exhaust `MAX_RETRIES` are marked `FAILED_PERMANENT` so they are not retried indefinitely. Once you have resolved the underlying issue (for example, updated LLM/Mealie settings), you can move them back to `PENDING` (resetting `retry_count`, `last_error`, and `next_retry_at`) with:
+
+```bash
+instagram-to-mealie reset-failed
+```
+
+To target a specific SQLite database without loading full configuration, pass `--sqlite-path`:
+
+```bash
+instagram-to-mealie reset-failed --sqlite-path ./data/state.sqlite
+```
+
+You can also use the standalone helper script (which accepts global flags such as `--options-path`, `--env-file`, and `--no-env-file` alongside `--sqlite-path` in any order):
+
+```bash
+./scripts/reset_failed_permanent.py --sqlite-path ./data/state.sqlite
+```
+
+---
+
 ## Configuration Reference
 
 | Variable | Default | Description |
