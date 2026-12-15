@@ -8,7 +8,7 @@ import threading
 import time
 from collections.abc import Callable
 
-from instagram_to_mealie._validation import validate_min_int
+from instagram_to_mealie._validation import strip_non_empty, validate_min_int
 from instagram_to_mealie.exceptions import SourceError
 from instagram_to_mealie.exporters.base import RecipeExporter
 from instagram_to_mealie.llm.base import RecipeExtractor
@@ -47,6 +47,8 @@ class DualCycleScheduler:
         max_retries: int,
         retry_backoff_minutes: int,
         rate_limit_backoff_minutes: int = 360,
+        backfill_enabled: bool = False,
+        backfill_key: str = "default",
         clock: Callable[[], float] = time.monotonic,
         sleep_fn: Callable[[float], None] = time.sleep,
     ) -> None:
@@ -67,6 +69,8 @@ class DualCycleScheduler:
         self._rate_limit_backoff_minutes = validate_min_int(
             rate_limit_backoff_minutes, "rate_limit_backoff_minutes", min_value=1
         )
+        self._backfill_enabled = backfill_enabled
+        self._backfill_key = strip_non_empty(backfill_key, "backfill_key")
         self._clock = clock
         self._sleep_fn = sleep_fn
 
@@ -81,6 +85,8 @@ class DualCycleScheduler:
                 self._source,
                 self._store,
                 fetch_limit=self._fetch_limit,
+                backfill_enabled=self._backfill_enabled,
+                backfill_key=self._backfill_key,
             )
         except SourceError as exc:
             logger.warning("Sync cycle failed with source error: %s", exc)

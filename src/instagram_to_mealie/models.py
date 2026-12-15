@@ -8,7 +8,11 @@ from pathlib import Path
 
 from pydantic import BaseModel, Field, ValidationInfo, field_validator
 
-from instagram_to_mealie._validation import strip_non_empty, validate_http_url
+from instagram_to_mealie._validation import (
+    normalize_optional_str,
+    strip_non_empty,
+    validate_http_url,
+)
 
 
 class PostStatus(StrEnum):
@@ -56,6 +60,31 @@ class RawPost(BaseModel):
     @classmethod
     def _validate_http_url(cls, value: str, info: ValidationInfo) -> str:
         return validate_http_url(value, info.field_name or "url")
+
+
+class BackfillChunkResult(BaseModel):
+    """Result of fetching a single paginated backfill chunk from an upstream source."""
+
+    posts: list[RawPost] = Field(default_factory=list)
+    next_cursor: str | None = None
+
+    @field_validator("next_cursor")
+    @classmethod
+    def _normalize_next_cursor(cls, value: str | None) -> str | None:
+        return normalize_optional_str(value)
+
+
+class BackfillState(BaseModel):
+    """Persisted cursor and completion state for collection backfill."""
+
+    cursor: str | None = None
+    completed: bool = False
+    updated_at: datetime | None = None
+
+    @field_validator("cursor")
+    @classmethod
+    def _normalize_cursor(cls, value: str | None) -> str | None:
+        return normalize_optional_str(value)
 
 
 class StoredPost(BaseModel):

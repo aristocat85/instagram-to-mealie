@@ -10,9 +10,14 @@ from pathlib import Path
 from types import TracebackType
 from typing import cast
 
-from instagram_to_mealie._validation import normalize_utc, strip_non_empty, validate_min_int
+from instagram_to_mealie._validation import (
+    normalize_optional_str,
+    normalize_utc,
+    strip_non_empty,
+    validate_min_int,
+)
 from instagram_to_mealie.exceptions import PostNotFoundError, StateError
-from instagram_to_mealie.models import PostStatus, RawPost, StoredPost
+from instagram_to_mealie.models import BackfillState, PostStatus, RawPost, StoredPost
 
 _POST_COLUMNS = (
     "media_id, shortcode, url, author, caption, image_path, "
@@ -41,6 +46,24 @@ CREATE TABLE IF NOT EXISTS posts (
 _CREATE_POSTS_INDEX_SQL = """
 CREATE INDEX IF NOT EXISTS idx_posts_status_fetched_next_retry
 ON posts (status, fetched_at, next_retry_at);
+"""
+
+_CREATE_SYNC_STATE_TABLE_SQL = """
+CREATE TABLE IF NOT EXISTS sync_state (
+    key TEXT PRIMARY KEY,
+    cursor TEXT NULL,
+    completed INTEGER NOT NULL DEFAULT 0,
+    updated_at TEXT NOT NULL
+);
+"""
+
+_UPSERT_SYNC_STATE_SQL = """
+INSERT INTO sync_state (key, cursor, completed, updated_at)
+VALUES (?, ?, ?, ?)
+ON CONFLICT(key) DO UPDATE SET
+    cursor = excluded.cursor,
+    completed = excluded.completed,
+    updated_at = excluded.updated_at;
 """
 
 
@@ -99,6 +122,7 @@ class SqliteStateStore:
             with conn:
                 conn.execute(_CREATE_POSTS_TABLE_SQL)
                 conn.execute(_CREATE_POSTS_INDEX_SQL)
+                conn.execute(_CREATE_SYNC_STATE_TABLE_SQL)
         except sqlite3.Error as exc:
             if conn is not None:
                 conn.close()
@@ -357,6 +381,44 @@ class SqliteStateStore:
             (_format_utc(_now_utc()), media_id),
             media_id,
         )
+
+    def get_backfill_state(self, collection_key: str) -> BackfillState:
+        """Return stored backfill cursor and completion state for `collection_key`."""
+        cleaned_key = strip_non_empty(collection_key, "collection_key")
+        row = self._fetchone(
+            "SELECT cursor, completed, updated_at FROM sync_state WHERE key = ?;",
+            (cleaned_key,),
+            f"Failed to fetch backfill state for '{cleaned_key}'",
+        )
+        if row is None:
+            return BackfillState(cursor=None, completed=False, updated_at=None)
+        updated_at_str = _optional_str(row["updated_at"])
+        return BackfillState(
+            cursor=_optional_str(row["cursor"]),
+            completed=bool(int(row["completed"])),
+            updated_at=_parse_utc(updated_at_str) if updated_at_str is not None else None,
+        )
+
+    def save_backfill_state(
+        self,
+        collection_key: str,
+        *,
+        cursor: str | None,
+        completed: bool,
+    ) -> None:
+        """Upsert backfill cursor and completion state for `collection_key` in UTC."""
+        cleaned_key = strip_non_empty(collection_key, "collection_key")
+        normalized_cursor = normalize_optional_str(cursor)
+        now_str = _format_utc(_now_utc())
+        with self._transaction(f"Failed to save backfill state for '{cleaned_key}'") as conn:
+            conn.execute(
+                _UPSERT_SYNC_STATE_SQL,
+                (cleaned_key, normalized_cursor, int(completed), now_str),
+            )
+
+    def reset_backfill_state(self, collection_key: str) -> None:
+        """Reset backfill cursor and completion state for `collection_key`."""
+        self.save_backfill_state(collection_key, cursor=None, completed=False)
 
     def _require_open_conn(self) -> sqlite3.Connection:
         """Return the active SQLite connection or raise StateError if closed."""

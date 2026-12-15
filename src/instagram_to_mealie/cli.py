@@ -25,6 +25,7 @@ from instagram_to_mealie.llm.factory import create_recipe_extractor
 from instagram_to_mealie.logging_utils import configure_logging, redact_secrets
 from instagram_to_mealie.pipeline import (
     AppStateStore,
+    BackfillStateStore,
     ProcessOutcome,
     run_process_cycle,
     run_sync_cycle,
@@ -137,7 +138,12 @@ def _build_parser() -> argparse.ArgumentParser:
 
     subparsers = parser.add_subparsers(dest="command", required=True)
     subparsers.add_parser("run", help="Run the continuous dual-cycle scheduler")
-    subparsers.add_parser("sync-once", help="Run a single Instagram sync cycle")
+    sync_once_parser = subparsers.add_parser("sync-once", help="Run a single Instagram sync cycle")
+    sync_once_parser.add_argument(
+        "--reset-backfill",
+        action="store_true",
+        help="Reset persisted backfill cursor before running sync-once",
+    )
     subparsers.add_parser("process-once", help="Run a single recipe processing cycle")
 
     login_parser = subparsers.add_parser(
@@ -273,6 +279,8 @@ def _handle_run(
             max_retries=settings.max_retries,
             retry_backoff_minutes=settings.retry_backoff_minutes,
             rate_limit_backoff_minutes=settings.rate_limit_backoff_minutes,
+            backfill_enabled=settings.ig_backfill_enabled,
+            backfill_key=settings.ig_collection_name,
         )
         with _shutdown_signal_event() as stop_event:
             scheduler.run_forever(stop_event=stop_event)
@@ -292,14 +300,26 @@ def _handle_run(
 def _handle_sync_once(
     settings: AppSettings,
     runtime_factory: Callable[[AppSettings], AppRuntime],
+    *,
+    reset_backfill: bool = False,
 ) -> int:
     """Run a single Instagram sync cycle."""
 
     def _run(runtime: AppRuntime) -> int:
+        if reset_backfill:
+            if isinstance(runtime.store, BackfillStateStore):
+                runtime.store.reset_backfill_state(settings.ig_collection_name)
+                logger.info("Reset backfill state for collection '%s'", settings.ig_collection_name)
+            else:
+                logger.warning(
+                    "State store does not support backfill reset; ignoring --reset-backfill"
+                )
         run_sync_cycle(
             runtime.source,
             runtime.store,
             fetch_limit=settings.ig_fetch_limit_per_sync,
+            backfill_enabled=settings.ig_backfill_enabled,
+            backfill_key=settings.ig_collection_name,
         )
         return 0
 
@@ -486,9 +506,15 @@ def main(
     if settings is None:
         return 1
 
+    if args.command == "sync-once":
+        return _handle_sync_once(
+            settings,
+            runtime_factory,
+            reset_backfill=bool(args.reset_backfill),
+        )
+
     handlers: dict[str, Callable[[AppSettings, Callable[[AppSettings], AppRuntime]], int]] = {
         "run": _handle_run,
-        "sync-once": _handle_sync_once,
         "process-once": _handle_process_once,
     }
     handler = handlers.get(args.command)

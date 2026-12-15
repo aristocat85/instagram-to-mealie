@@ -111,6 +111,7 @@ class AppSettings(BaseSettings):
     ig_session_file: Path | None = None
     ig_fetch_limit_per_sync: int = Field(default=20, ge=1)
     ig_sync_interval_hours: int = Field(default=24, ge=1)
+    ig_backfill_enabled: bool = True
     process_interval_seconds: int = Field(default=600, ge=1)
     max_retries: int = Field(default=3, ge=0)
     retry_backoff_minutes: int = Field(default=30, ge=1)

@@ -49,6 +49,7 @@ Open the add-on **Configuration** tab in Home Assistant and set the required opt
 | `ig_username` | Instagram username owning the saved collection. |
 | `ig_collection_name` | Exact name of the Saved Collection to sync (e.g., `Rezepte`). |
 | `ig_session_file` | Optional path to `session.json` (defaults to `/data/session.json`; set `/config/session.json` when using `addon_config:rw`). |
+| `ig_backfill_enabled` | Gradually backfill older saved collection posts (1 page per sync cycle, cursor persisted in SQLite, default `true`). |
 | `llm_provider` | `ollama` (default) or `gemini`. |
 | `ollama_base_url` | Required when `llm_provider: ollama` or `llm_fallback_to_ollama: true` (e.g., `http://192.168.1.50:11434`). |
 | `gemini_api_key` | Required when `llm_provider: gemini`. |
@@ -66,7 +67,7 @@ Open the add-on **Configuration** tab in Home Assistant and set the required opt
 
 Start the add-on and open the **Log** tab:
 - Secrets (`mealie_api_token`, `gemini_api_key`) are automatically redacted from all logs.
-- The **Sync cycle** runs on `ig_sync_interval_hours` (default `24`), fetches new posts up to the first known shortcode, and caches cover images locally.
+- The **Sync cycle** runs on `ig_sync_interval_hours` (default `24`), fetches new posts up to the first known shortcode, and caches cover images locally. When `ig_backfill_enabled: true`, it also advances one cursor-paginated backfill page per sync cycle until the entire collection has been scanned.
 - The **Process cycle** runs on `process_interval_seconds` (default `600`), checks LLM health (skipping quietly without counting retries if a remote Ollama host is offline), extracts structured Schema.org recipe data, and uploads the recipe + cover image to Mealie.
 - If Gemini hits rate limits (`429`), configured `gemini_fallback_models` (and optionally Ollama when `llm_fallback_to_ollama: true` and healthy) are tried first; if all backends are exhausted, the post waits for `rate_limit_backoff_minutes` without burning `max_retries`.
 
@@ -85,4 +86,14 @@ Or pass an explicit database path (or invoke the standalone script `scripts/rese
 ```bash
 instagram-to-mealie reset-failed --sqlite-path /data/state.sqlite
 python3 scripts/reset_failed_permanent.py --sqlite-path /data/state.sqlite
+```
+
+---
+
+## Resetting Collection Backfill Progress
+
+To re-scan a collection from the beginning (clearing the persisted backfill cursor and completion flag), run:
+
+```bash
+instagram-to-mealie sync-once --reset-backfill
 ```

@@ -15,9 +15,10 @@ Because Instagram availability, local storage, and a home workstation running Ol
 |  CYCLE 1: Instagram Sync (default: every 24h)                         |
 |  1. Reuses persistent session.json -> queries named Saved Collection  |
 |  2. Paged fetch with early-stop at the first known shortcode          |
-|  3. Downloads caption, author, post URL & cover image immediately     |
+|  3. Optional gradual backfill: 1 older cursor page per sync cycle     |
+|  4. Downloads caption, author, post URL & cover image immediately     |
 |     (prevents expiring Instagram CDN image URLs)                      |
-|  4. Enqueues new posts in SQLite with status PENDING                  |
+|  5. Enqueues new posts in SQLite with status PENDING                  |
 +-----------------------------------+-----------------------------------+
                                     |
                                     v  (SQLite Queue + local media_cache)
@@ -79,6 +80,7 @@ Because Instagram availability, local storage, and a home workstation running Ol
 
    ```bash
    docker compose run --rm instagram-to-mealie sync-once
+   docker compose run --rm instagram-to-mealie sync-once --reset-backfill
    docker compose run --rm instagram-to-mealie process-once
    ```
 
@@ -107,6 +109,7 @@ Because Instagram availability, local storage, and a home workstation running Ol
    ```bash
    .venv/bin/instagram-to-mealie run
    .venv/bin/instagram-to-mealie sync-once
+   .venv/bin/instagram-to-mealie sync-once --reset-backfill
    .venv/bin/instagram-to-mealie process-once
    ```
 
@@ -132,7 +135,7 @@ Settings are loaded with the following precedence (highest to lowest):
 
 Instagram restricts automated access to its private API. To keep block/checkpoint risk minimal:
 - Use a **dedicated secondary Instagram account** for collecting recipes rather than your primary personal account.
-- Sync infrequently (`IG_SYNC_INTERVAL_HOURS=24` by default) with a small page limit (`IG_FETCH_LIMIT_PER_SYNC=20`). Because fetching stops immediately at the first already-known shortcode, normal daily runs issue only 1–2 collection API requests.
+- Sync infrequently (`IG_SYNC_INTERVAL_HOURS=24` by default) with a small page limit (`IG_FETCH_LIMIT_PER_SYNC=20`). Normal daily runs stop at the first already-known post, and when `IG_BACKFILL_ENABLED=true` (default), at most one older collection page is fetched per sync cycle until the full collection is covered. To restart backfill from the newest page, run `instagram-to-mealie sync-once --reset-backfill`.
 - Never log in with username/password on every container restart—reuse a persistent `session.json`.
 
 ### Recommended Walkthrough: `login --session-id`
@@ -243,6 +246,7 @@ You can also use the standalone helper script (which accepts global flags such a
 | `IG_SESSION_FILE` | `<DATA_DIR>/session.json` | Path to persistent `instagrapi` session JSON |
 | `IG_FETCH_LIMIT_PER_SYNC` | `20` | Max posts fetched per sync cycle (`>= 1`) |
 | `IG_SYNC_INTERVAL_HOURS` | `24` | Hours between Instagram sync cycles (`>= 1`) |
+| `IG_BACKFILL_ENABLED` | `true` | Gradually backfill older collection posts (1 cursor page per sync cycle) |
 | `PROCESS_INTERVAL_SECONDS` | `600` | Seconds between recipe processing cycles (`>= 1`) |
 | `MAX_RETRIES` | `3` | Max failed attempts before marking `FAILED_PERMANENT` (`>= 0`) |
 | `RETRY_BACKOFF_MINUTES` | `30` | Base retry backoff in minutes (`>= 1`) |

@@ -22,6 +22,14 @@ def strip_non_empty(value: str, field_name: str) -> str:
     return cleaned
 
 
+def normalize_optional_str(value: str | None) -> str | None:
+    """Strip surrounding whitespace from an optional string, returning None if blank."""
+    if value is None:
+        return None
+    cleaned = value.strip()
+    return cleaned or None
+
+
 def validate_http_url(
     value: str,
     field_name: str,

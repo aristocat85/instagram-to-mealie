@@ -173,8 +173,17 @@ def test_pipeline_function_signatures() -> None:
     pipeline_mod = _import_pipeline_module()
 
     sync_sig = inspect.signature(pipeline_mod.run_sync_cycle)
-    assert list(sync_sig.parameters.keys()) == ["source", "store", "fetch_limit"]
-    assert sync_sig.parameters["fetch_limit"].kind is inspect.Parameter.KEYWORD_ONLY
+    assert list(sync_sig.parameters.keys()) == [
+        "source",
+        "store",
+        "fetch_limit",
+        "backfill_enabled",
+        "backfill_key",
+    ]
+    for kw_name in ("fetch_limit", "backfill_enabled", "backfill_key"):
+        assert sync_sig.parameters[kw_name].kind is inspect.Parameter.KEYWORD_ONLY
+    assert sync_sig.parameters["backfill_enabled"].default is False
+    assert sync_sig.parameters["backfill_key"].default == "default"
 
     proc_sig = inspect.signature(pipeline_mod.run_process_cycle)
     assert list(proc_sig.parameters.keys()) == [
@@ -198,33 +207,26 @@ def test_scheduler_public_signatures() -> None:
     scheduler_cls = scheduler_mod.DualCycleScheduler
 
     init_sig = inspect.signature(scheduler_cls.__init__)
-    assert list(init_sig.parameters.keys()) == [
-        "self",
-        "source",
-        "store",
-        "extractor",
-        "exporter",
+    init_params = list(init_sig.parameters.keys())
+    assert init_params[:5] == ["self", "source", "store", "extractor", "exporter"]
+    expected_kw_params = {
         "sync_interval_s",
         "process_interval_s",
         "fetch_limit",
         "max_retries",
         "retry_backoff_minutes",
         "rate_limit_backoff_minutes",
+        "backfill_enabled",
+        "backfill_key",
         "clock",
         "sleep_fn",
-    ]
-    for kw_name in (
-        "sync_interval_s",
-        "process_interval_s",
-        "fetch_limit",
-        "max_retries",
-        "retry_backoff_minutes",
-        "rate_limit_backoff_minutes",
-        "clock",
-        "sleep_fn",
-    ):
+    }
+    assert set(init_params[5:]) == expected_kw_params
+    for kw_name in expected_kw_params:
         assert init_sig.parameters[kw_name].kind is inspect.Parameter.KEYWORD_ONLY
     assert init_sig.parameters["rate_limit_backoff_minutes"].default == 360
+    assert init_sig.parameters["backfill_enabled"].default is False
+    assert init_sig.parameters["backfill_key"].default == "default"
     assert init_sig.parameters["clock"].default is time.monotonic
     assert init_sig.parameters["sleep_fn"].default is time.sleep
 

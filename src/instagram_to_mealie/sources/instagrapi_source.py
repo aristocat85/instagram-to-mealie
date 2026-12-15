@@ -23,6 +23,7 @@ from instagrapi.exceptions import (  # type: ignore[import-untyped]
 )
 
 from instagram_to_mealie._validation import (
+    normalize_optional_str,
     strip_non_empty,
     validate_http_url,
     validate_positive_timeout,
@@ -33,7 +34,7 @@ from instagram_to_mealie.exceptions import (
     SourceRateLimitError,
 )
 from instagram_to_mealie.logging_utils import redact_secrets
-from instagram_to_mealie.models import RawPost
+from instagram_to_mealie.models import BackfillChunkResult, RawPost
 
 logger = logging.getLogger(__name__)
 
@@ -97,6 +98,19 @@ class InstagrapiClientProtocol(Protocol):
         last_media_pk: int = 0,
     ) -> Sequence[Any]:
         """Return media items from the given collection in newest-first order."""
+        ...
+
+
+@runtime_checkable
+class ChunkedCollectionClientProtocol(Protocol):
+    """Structural protocol for clients supporting cursor-paginated collection backfill."""
+
+    def collection_medias_v1_chunk(
+        self,
+        collection_pk: str,
+        max_id: str = "",
+    ) -> tuple[Sequence[Any], str]:
+        """Return one page of collection media and the next cursor string."""
         ...
 
 
@@ -419,29 +433,35 @@ class InstagrapiCollectionSource:
                 exc,
             )
 
-    def fetch_new_posts(self, known_media_ids: set[str], limit: int) -> list[RawPost]:
-        """Fetch up to `limit` unseen posts from the configured collection with early-stop."""
-        if limit < 1:
-            raise ValueError("limit must be at least 1")
-
-        ig_client = self._get_ig_client()
-        self._load_session(ig_client)
-
+    def _resolve_collection_pk(self, ig_client: InstagrapiClientProtocol) -> str:
+        """Resolve and validate the target saved collection primary key."""
         collections = _call_instagrapi(ig_client.collections, action="listing collections")
         target_collection = _find_collection(collections, self._collection_name)
         raw_collection_id = getattr(target_collection, "id", None)
         collection_pk = str(raw_collection_id).strip() if raw_collection_id is not None else ""
         if not collection_pk:
             raise SourceError(f"Collection '{self._collection_name}' is missing an id")
+        return collection_pk
 
-        medias = _call_instagrapi(
-            lambda: ig_client.collection_medias(collection_pk, amount=limit),
-            action=f"fetching media for collection '{self._collection_name}'",
-        )
+    def _prepare_collection_client(self) -> tuple[InstagrapiClientProtocol, str]:
+        """Load session settings into the IG client and resolve the target collection pk."""
+        ig_client = self._get_ig_client()
+        self._load_session(ig_client)
+        collection_pk = self._resolve_collection_pk(ig_client)
+        return ig_client, collection_pk
 
-        results: list[RawPost] = []
+    def _collect_raw_posts(
+        self,
+        medias: Sequence[Any],
+        *,
+        known_media_ids: set[str] | None,
+        stop_on_known: bool,
+        limit: int | None = None,
+    ) -> list[RawPost]:
+        """Convert instagrapi media items into RawPosts, honoring known-ID and limit rules."""
+        posts: list[RawPost] = []
         for media in medias:
-            if len(results) >= limit:
+            if limit is not None and len(posts) >= limit:
                 break
 
             raw_pk = getattr(media, "pk", None)
@@ -449,15 +469,63 @@ class InstagrapiCollectionSource:
             if not media_id:
                 logger.warning("Skipping media item with missing or empty pk")
                 continue
-            if media_id in known_media_ids:
-                break
+            if known_media_ids is not None and media_id in known_media_ids:
+                if stop_on_known:
+                    break
+                continue
 
             post = self._build_raw_post(media, media_id)
             if post is not None:
-                results.append(post)
+                posts.append(post)
+        return posts
 
+    def fetch_new_posts(self, known_media_ids: set[str], limit: int) -> list[RawPost]:
+        """Fetch up to `limit` unseen posts from the configured collection with early-stop."""
+        if limit < 1:
+            raise ValueError("limit must be at least 1")
+
+        ig_client, collection_pk = self._prepare_collection_client()
+        medias = _call_instagrapi(
+            lambda: ig_client.collection_medias(collection_pk, amount=limit),
+            action=f"fetching media for collection '{self._collection_name}'",
+        )
+        results = self._collect_raw_posts(
+            medias,
+            known_media_ids=known_media_ids,
+            stop_on_known=True,
+            limit=limit,
+        )
         self._persist_session(ig_client)
         return results
+
+    def fetch_backfill_chunk(
+        self,
+        *,
+        cursor: str | None = None,
+        known_media_ids: set[str] | None = None,
+    ) -> BackfillChunkResult:
+        """Fetch one cursor-paginated backfill chunk without early-stop on known items."""
+        ig_client, collection_pk = self._prepare_collection_client()
+        if not isinstance(ig_client, ChunkedCollectionClientProtocol):
+            raise SourceError(
+                "Configured Instagram client does not support chunked collection backfill"
+            )
+
+        request_cursor = normalize_optional_str(cursor) or ""
+        medias, raw_next_cursor = _call_instagrapi(
+            lambda: ig_client.collection_medias_v1_chunk(collection_pk, max_id=request_cursor),
+            action=f"fetching backfill chunk for collection '{self._collection_name}'",
+        )
+        posts = self._collect_raw_posts(
+            medias,
+            known_media_ids=known_media_ids,
+            stop_on_known=False,
+        )
+        next_cursor = (
+            normalize_optional_str(raw_next_cursor) if isinstance(raw_next_cursor, str) else None
+        )
+        self._persist_session(ig_client)
+        return BackfillChunkResult(posts=posts, next_cursor=next_cursor)
 
 
 def _password_login_hint(exc: Exception) -> str | None:

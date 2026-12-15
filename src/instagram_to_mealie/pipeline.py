@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import logging
+from collections.abc import Sequence
+from dataclasses import dataclass
 from datetime import datetime
 from enum import StrEnum
 from pathlib import Path
@@ -10,16 +12,25 @@ from typing import Protocol, runtime_checkable
 
 from pydantic import BaseModel
 
-from instagram_to_mealie._validation import validate_min_int
+from instagram_to_mealie._validation import strip_non_empty, validate_min_int
 from instagram_to_mealie.exceptions import (
     ExporterError,
     ExtractorError,
     LlmRateLimitError,
     LlmUnavailableError,
+    SourceAuthError,
+    SourceError,
+    SourceRateLimitError,
 )
 from instagram_to_mealie.exporters.base import RecipeExporter
 from instagram_to_mealie.llm.base import RecipeExtractor
-from instagram_to_mealie.models import PostStatus, RawPost, StoredPost
+from instagram_to_mealie.models import (
+    BackfillChunkResult,
+    BackfillState,
+    PostStatus,
+    RawPost,
+    StoredPost,
+)
 from instagram_to_mealie.sources.base import PostSource
 from instagram_to_mealie.state.base import StateStore
 
@@ -43,12 +54,52 @@ class AppStateStore(StateStore, Protocol):
         ...
 
 
+@runtime_checkable
+class BackfillPostSource(Protocol):
+    """Optional source capability for cursor-paginated collection backfill."""
+
+    def fetch_backfill_chunk(
+        self,
+        *,
+        cursor: str | None = None,
+        known_media_ids: set[str] | None = None,
+    ) -> BackfillChunkResult:
+        """Fetch one backfill chunk starting from `cursor`."""
+        ...
+
+
+@runtime_checkable
+class BackfillStateStore(Protocol):
+    """Optional state store capability for persisting collection backfill progress."""
+
+    def get_backfill_state(self, collection_key: str) -> BackfillState:
+        """Return persisted backfill state for `collection_key`."""
+        ...
+
+    def save_backfill_state(
+        self,
+        collection_key: str,
+        *,
+        cursor: str | None,
+        completed: bool,
+    ) -> None:
+        """Persist backfill cursor and completion state for `collection_key`."""
+        ...
+
+    def reset_backfill_state(self, collection_key: str) -> None:
+        """Reset persisted backfill state for `collection_key`."""
+        ...
+
+
 class SyncCycleResult(BaseModel):
     """Summary counts produced by a single sync cycle."""
 
     fetched_count: int = 0
     enqueued_count: int = 0
     duplicate_count: int = 0
+    backfill_fetched_count: int = 0
+    backfill_enqueued_count: int = 0
+    backfill_completed: bool = False
 
 
 class ProcessOutcome(StrEnum):
@@ -168,36 +219,120 @@ def _handle_rate_limit_error(
     )
 
 
+@dataclass(frozen=True, slots=True)
+class _BackfillStepOutcome:
+    """Internal summary returned by a single backfill step."""
+
+    fetched_count: int = 0
+    enqueued_count: int = 0
+    completed: bool = False
+
+
+def _enqueue_posts(store: AppStateStore, posts: Sequence[RawPost]) -> tuple[int, int]:
+    """Enqueue posts into `store` and return `(enqueued_count, duplicate_count)`."""
+    enqueued_count = sum(1 for post in posts if store.enqueue_new(post))
+    return enqueued_count, len(posts) - enqueued_count
+
+
+def _run_backfill_step(
+    source: BackfillPostSource,
+    backfill_store: BackfillStateStore,
+    app_store: AppStateStore,
+    *,
+    backfill_key: str,
+) -> _BackfillStepOutcome:
+    """Execute one cursor-paginated backfill step and persist updated state."""
+    state = backfill_store.get_backfill_state(backfill_key)
+    if state.completed:
+        return _BackfillStepOutcome(completed=True)
+
+    try:
+        chunk = source.fetch_backfill_chunk(
+            cursor=state.cursor,
+            known_media_ids=app_store.known_media_ids(),
+        )
+    except (SourceAuthError, SourceRateLimitError):
+        raise
+    except SourceError as exc:
+        if state.cursor is None:
+            raise
+        logger.warning(
+            "Backfill chunk failed for key '%s' with cursor; resetting cursor: %s",
+            backfill_key,
+            exc,
+        )
+        backfill_store.reset_backfill_state(backfill_key)
+        return _BackfillStepOutcome()
+
+    backfill_enqueued, _ = _enqueue_posts(app_store, chunk.posts)
+    completed = chunk.next_cursor is None
+    backfill_store.save_backfill_state(
+        backfill_key,
+        cursor=chunk.next_cursor,
+        completed=completed,
+    )
+    return _BackfillStepOutcome(
+        fetched_count=len(chunk.posts),
+        enqueued_count=backfill_enqueued,
+        completed=completed,
+    )
+
+
+def _run_backfill_step_if_enabled(
+    source: PostSource,
+    store: AppStateStore,
+    *,
+    backfill_enabled: bool,
+    backfill_key: str,
+) -> _BackfillStepOutcome:
+    """Run one backfill step when enabled and supported by both `source` and `store`."""
+    if (
+        not backfill_enabled
+        or not isinstance(source, BackfillPostSource)
+        or not isinstance(store, BackfillStateStore)
+    ):
+        return _BackfillStepOutcome()
+    return _run_backfill_step(source, store, store, backfill_key=backfill_key)
+
+
 def run_sync_cycle(
     source: PostSource,
     store: AppStateStore,
     *,
     fetch_limit: int,
+    backfill_enabled: bool = False,
+    backfill_key: str = "default",
 ) -> SyncCycleResult:
-    """Fetch new posts from `source` and enqueue unseen items into `store`."""
+    """Fetch new posts from `source` and optionally advance one backfill chunk."""
     validate_min_int(fetch_limit, "fetch_limit", min_value=1)
+    cleaned_backfill_key = strip_non_empty(backfill_key, "backfill_key")
 
-    known_ids = store.known_media_ids()
-    posts = source.fetch_new_posts(known_media_ids=known_ids, limit=fetch_limit)
-
-    enqueued_count = 0
-    duplicate_count = 0
-    for post in posts:
-        if store.enqueue_new(post):
-            enqueued_count += 1
-        else:
-            duplicate_count += 1
+    posts = source.fetch_new_posts(known_media_ids=store.known_media_ids(), limit=fetch_limit)
+    enqueued_count, duplicate_count = _enqueue_posts(store, posts)
+    backfill = _run_backfill_step_if_enabled(
+        source,
+        store,
+        backfill_enabled=backfill_enabled,
+        backfill_key=cleaned_backfill_key,
+    )
 
     result = SyncCycleResult(
         fetched_count=len(posts),
         enqueued_count=enqueued_count,
         duplicate_count=duplicate_count,
+        backfill_fetched_count=backfill.fetched_count,
+        backfill_enqueued_count=backfill.enqueued_count,
+        backfill_completed=backfill.completed,
     )
     logger.info(
-        "Sync cycle completed: fetched=%d enqueued=%d duplicates=%d",
+        "Sync cycle completed: fetched=%d enqueued=%d duplicates=%d "
+        "backfill_fetched=%d backfill_enqueued=%d backfill_completed=%s",
         result.fetched_count,
         result.enqueued_count,
         result.duplicate_count,
+        result.backfill_fetched_count,
+        result.backfill_enqueued_count,
+        result.backfill_completed,
     )
     return result
 
