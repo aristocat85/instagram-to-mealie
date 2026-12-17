@@ -16,6 +16,7 @@ from typing import Any
 
 import pytest
 
+from instagram_to_mealie import __version__
 from instagram_to_mealie.config import AppSettings
 from instagram_to_mealie.exceptions import (
     ExtractorError,
@@ -514,6 +515,7 @@ class TestCliRun:
         assert mealie_secret not in combined_output
         assert gemini_secret not in combined_output
         assert REDACTED_PLACEHOLDER in combined_output
+        assert f"v{__version__}" in combined_output
         assert signal.getsignal(signal.SIGINT) == prev_sigint
         assert signal.getsignal(signal.SIGTERM) == prev_sigterm
 

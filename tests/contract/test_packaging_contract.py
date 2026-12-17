@@ -231,6 +231,12 @@ def test_homeassistant_dockerfile_and_run_sh_contract() -> None:
     assert "COPY src/" not in dockerfile_content
     assert "COPY pyproject.toml" not in dockerfile_content
     assert "git+https://github.com/aristocat85/instagram-to-mealie.git" in dockerfile_content
+    # Ensure config.yaml is copied before pip install so version bumps bust Docker cache.
+    copy_config_idx = dockerfile_content.find("COPY config.yaml ")
+    pip_install_idx = dockerfile_content.find("python3 -m pip install")
+    assert copy_config_idx != -1
+    assert pip_install_idx != -1
+    assert copy_config_idx < pip_install_idx
 
     run_sh = REPO_ROOT / "homeassistant" / "run.sh"
     assert run_sh.is_file()

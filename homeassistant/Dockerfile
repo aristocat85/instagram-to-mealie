@@ -22,9 +22,12 @@ RUN if ! command -v python3 >/dev/null 2>&1 || ! python3 -m pip --version >/dev/
     fi \
     && mkdir -p /data
 
-# Home Assistant Supervisor restricts Docker build context to homeassistant/, so install from repo.
-RUN python3 -m pip install --no-cache-dir --break-system-packages \
-    "git+https://github.com/aristocat85/instagram-to-mealie.git@main"
+# Home Assistant Supervisor restricts Docker build context to homeassistant/.
+# Copy config.yaml first so every version bump invalidates the cached pip install layer.
+COPY config.yaml /tmp/addon-config.yaml
+RUN rm -f /tmp/addon-config.yaml \
+    && python3 -m pip install --no-cache-dir --break-system-packages \
+        "git+https://github.com/aristocat85/instagram-to-mealie.git@main"
 
 COPY run.sh /run.sh
 RUN chmod a+x /run.sh

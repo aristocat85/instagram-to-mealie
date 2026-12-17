@@ -16,6 +16,7 @@ from pathlib import Path
 from types import FrameType
 from urllib.parse import unquote
 
+from instagram_to_mealie import __version__
 from instagram_to_mealie.config import AppSettings, load_settings
 from instagram_to_mealie.exceptions import AppError, ConfigError, StateError
 from instagram_to_mealie.exporters.base import RecipeExporter
@@ -263,7 +264,8 @@ def _handle_run(
 ) -> int:
     """Run the continuous dual-cycle scheduler until signaled to stop."""
     logger.info(
-        "Starting instagram-to-mealie scheduler with config: %s",
+        "Starting instagram-to-mealie v%s scheduler with config: %s",
+        __version__,
         json.dumps(settings.safe_summary(), ensure_ascii=False),
     )
 
