@@ -40,6 +40,23 @@ class LlmProvider(StrEnum):
     GEMINI = "gemini"
 
 
+class PostSortField(StrEnum):
+    """Supported sort columns for querying stored posts."""
+
+    FETCHED_AT = "fetched_at"
+    UPDATED_AT = "updated_at"
+    STATUS = "status"
+    AUTHOR = "author"
+    RETRY_COUNT = "retry_count"
+
+
+class SortOrder(StrEnum):
+    """Sort direction for post queries."""
+
+    ASC = "asc"
+    DESC = "desc"
+
+
 class RawPost(BaseModel):
     """Raw post fetched from an upstream source before persistence or extraction."""
 

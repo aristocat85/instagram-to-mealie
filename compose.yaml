@@ -6,4 +6,7 @@ services:
       - .env
     volumes:
       - ./data:/data
+    # Optional Web UI port (used when WEB_UI_ENABLED=true or running `web` subcommand)
+    ports:
+      - "8099:8099"
     restart: unless-stopped

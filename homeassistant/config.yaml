@@ -1,5 +1,5 @@
 name: Instagram to Mealie
-version: "0.4.1"
+version: "0.5.0"
 slug: instagram_to_mealie
 description: Sync saved Instagram recipe posts to Mealie using Ollama or Google Gemini.
 url: https://github.com/aristocat85/instagram-to-mealie
@@ -9,6 +9,10 @@ arch:
 startup: application
 boot: auto
 init: false
+ingress: true
+ingress_port: 8099
+panel_icon: mdi:silverware-fork-knife
+panel_title: Instagram to Mealie
 map:
   - addon_config:rw
 options:
@@ -40,6 +44,9 @@ options:
   data_dir: /data
   log_level: INFO
   log_format: text
+  web_ui_enabled: true
+  web_ui_host: 0.0.0.0
+  web_ui_port: 8099
 schema:
   ig_username: str
   ig_collection_name: str
@@ -76,3 +83,6 @@ schema:
   media_cache_dir: str?
   log_level: list(DEBUG|INFO|WARNING|ERROR)
   log_format: list(text|json)
+  web_ui_enabled: bool
+  web_ui_host: str
+  web_ui_port: int(1,65535)

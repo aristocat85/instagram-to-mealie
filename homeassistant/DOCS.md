@@ -60,6 +60,9 @@ Open the add-on **Configuration** tab in Home Assistant and set the required opt
 | `mealie_base_url` | Base URL of your Mealie server (e.g., `http://192.168.1.20:9000`). |
 | `mealie_api_token` | Mealie Bearer API token. |
 | `llm_target_language` | Optional unified target language override (falls back to `ollama_target_language`, default `de`). |
+| `web_ui_enabled` | Enable the embedded Web UI dashboard server alongside the scheduler (default `true` in Home Assistant). |
+| `web_ui_host` | Bind host for the Web UI HTTP server (default `0.0.0.0`). |
+| `web_ui_port` | TCP port for the Web UI / Home Assistant Ingress (default `8099`). |
 
 ---
 
@@ -70,6 +73,19 @@ Start the add-on and open the **Log** tab:
 - The **Sync cycle** runs on `ig_sync_interval_hours` (default `24`), fetches new posts up to the first known shortcode, and caches cover images locally. When `ig_backfill_enabled: true`, it also advances one cursor-paginated backfill page per sync cycle until the entire collection has been scanned.
 - The **Process cycle** runs on `process_interval_seconds` (default `600`), checks LLM health (skipping quietly without counting retries if a remote Ollama host is offline), extracts structured Schema.org recipe data, and uploads the recipe + cover image to Mealie.
 - If Gemini hits rate limits (`429`), configured `gemini_fallback_models` (and optionally Ollama when `llm_fallback_to_ollama: true` and healthy) are tried first; if all backends are exhausted, the post waits for `rate_limit_backoff_minutes` without burning `max_retries`.
+
+---
+
+## Web UI & Home Assistant Side Panel (Ingress)
+
+The add-on includes a built-in **Web UI** served via Home Assistant Ingress on port `8099` (`web_ui_enabled: true` by default):
+
+- Click **Open Web UI** on the add-on's **Info** tab, or enable **Show in sidebar** to pin **Instagram to Mealie** directly to your Home Assistant Side Panel.
+- **Dashboard capabilities:**
+  - Live status summary counts (`PENDING`, `PROCESSING`, `PROCESSED`, `SKIPPED_NO_RECIPE`, `FAILED`, `FAILED_PERMANENT`)
+  - Status filtering, full-text search (media ID, shortcode, author, caption, Mealie slug, error), and multi-column sorting (`fetched_at`, `updated_at`, `status`, `author`, `retry_count`)
+  - Inspect full post captions and error messages, with direct links to Instagram and exported Mealie recipes
+  - Reset individual posts, multi-selected posts, or all `FAILED_PERMANENT` posts back to `PENDING`
 
 ---
 

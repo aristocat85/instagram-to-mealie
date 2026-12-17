@@ -139,6 +139,9 @@ class AppSettings(BaseSettings):
     media_cache_dir: Path | None = None
     log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR"] = "INFO"
     log_format: Literal["text", "json"] = "text"
+    web_ui_enabled: bool = False
+    web_ui_host: str = "0.0.0.0"
+    web_ui_port: int = Field(default=8099, ge=1, le=65535)
 
     @field_validator(
         "ig_username",
@@ -146,6 +149,7 @@ class AppSettings(BaseSettings):
         "ollama_model",
         "ollama_target_language",
         "gemini_model",
+        "web_ui_host",
     )
     @classmethod
     def _validate_non_empty_strings(cls, value: str, info: ValidationInfo) -> str:

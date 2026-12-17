@@ -76,12 +76,13 @@ Because Instagram availability, local storage, and a home workstation running Ol
    docker compose up -d
    ```
 
-4. Optional one-shot commands:
+4. Optional one-shot / Web UI commands:
 
    ```bash
    docker compose run --rm instagram-to-mealie sync-once
    docker compose run --rm instagram-to-mealie sync-once --reset-backfill
    docker compose run --rm instagram-to-mealie process-once
+   docker compose run --rm --service-ports instagram-to-mealie web
    ```
 
 ### Option 2: Local Python / `uv`
@@ -104,13 +105,14 @@ Because Instagram availability, local storage, and a home workstation running Ol
    .venv/bin/instagram-to-mealie login --session-id "<YOUR_SESSIONID_COOKIE>"
    ```
 
-4. Run continuously or execute individual cycles:
+4. Run continuously or execute individual cycles / standalone Web UI:
 
    ```bash
    .venv/bin/instagram-to-mealie run
    .venv/bin/instagram-to-mealie sync-once
    .venv/bin/instagram-to-mealie sync-once --reset-backfill
    .venv/bin/instagram-to-mealie process-once
+   .venv/bin/instagram-to-mealie web --port 8099
    ```
 
 ### Option 3: Home Assistant Add-on
@@ -215,6 +217,17 @@ Set `LLM_PROVIDER` to `ollama` (default) or `gemini`, and optionally set `LLM_TA
 
 ---
 
+## Web UI & Home Assistant Side Panel
+
+`instagram-to-mealie` includes a self-contained **Web UI** dashboard (default port `8099`) for monitoring and managing synced posts:
+
+- **With `run` (Docker / CLI):** Set `WEB_UI_ENABLED=true` in `.env` (exposed on port `8099` in `compose.yaml` and `Dockerfile`).
+- **Standalone:** Run `instagram-to-mealie web` (with optional `--host` and `--port` flags).
+- **Home Assistant Add-on (Ingress / Side Panel):** `web_ui_enabled: true` is enabled by default with Ingress configured on port `8099`. Open it via **Open Web UI** or toggle **Show in sidebar** in the add-on's **Info** tab.
+- **Features:** Status summary cards, status filtering, substring search across posts and errors, sorting by `fetched_at`, `updated_at`, `status`, `author`, or `retry_count`, caption/error inspection, links to Instagram and Mealie, and one-click reset for individual posts, multi-selected posts, or all `FAILED_PERMANENT` posts.
+
+---
+
 ## Resetting Permanently Failed Posts
 
 Posts that exhaust `MAX_RETRIES` are marked `FAILED_PERMANENT` so they are not retried indefinitely. Once you have resolved the underlying issue (for example, updated LLM/Mealie settings), you can move them back to `PENDING` (resetting `retry_count`, `last_error`, and `next_retry_at`) with:
@@ -274,6 +287,9 @@ You can also use the standalone helper script (which accepts global flags such a
 | `MEDIA_CACHE_DIR` | `<DATA_DIR>/media_cache` | Override path for temporary downloaded cover images |
 | `LOG_LEVEL` | `INFO` | Logging verbosity: `DEBUG`, `INFO`, `WARNING`, `ERROR` |
 | `LOG_FORMAT` | `text` | Log output format: `text` or `json` |
+| `WEB_UI_ENABLED` | `false` (`true` in HA add-on) | Start the embedded Web UI HTTP server alongside `run` |
+| `WEB_UI_HOST` | `0.0.0.0` | Host interface for the Web UI HTTP server |
+| `WEB_UI_PORT` | `8099` | TCP port for the Web UI HTTP server / HA Ingress (`1`–`65535`) |
 
 ---
 

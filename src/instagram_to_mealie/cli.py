@@ -39,6 +39,7 @@ from instagram_to_mealie.sources.instagrapi_source import (
     login_by_session_id_and_save_session,
 )
 from instagram_to_mealie.state.sqlite_store import SqliteStateStore
+from instagram_to_mealie.web import WebUiServer, create_web_server
 
 logger = logging.getLogger(__name__)
 
@@ -180,6 +181,22 @@ def _build_parser() -> argparse.ArgumentParser:
         default=None,
         help="Path to the SQLite state database (defaults to configured sqlite_path)",
     )
+
+    web_parser = subparsers.add_parser(
+        "web",
+        help="Run the standalone Web UI dashboard HTTP server",
+    )
+    web_parser.add_argument(
+        "--host",
+        default=None,
+        help="Host interface to bind (defaults to configured web_ui_host)",
+    )
+    web_parser.add_argument(
+        "--port",
+        type=int,
+        default=None,
+        help="TCP port to bind (defaults to configured web_ui_port)",
+    )
     return parser
 
 
@@ -229,6 +246,34 @@ def _shutdown_signal_event() -> Iterator[threading.Event]:
             signal.signal(sig, prev_handler)
 
 
+@contextmanager
+def _running_web_server(server: WebUiServer) -> Iterator[WebUiServer]:
+    """Start a WebUiServer, log its bound URL, and always stop it on exit."""
+    server.start()
+    try:
+        logger.info("Web UI listening at %s", server.url)
+        yield server
+    finally:
+        server.stop()
+
+
+def _resolve_web_bind_target(
+    args: argparse.Namespace,
+    settings: AppSettings,
+) -> tuple[str, int] | None:
+    """Resolve and validate the host and TCP port for the Web UI server."""
+    host: str = args.host if args.host is not None else settings.web_ui_host
+    port: int = args.port if args.port is not None else settings.web_ui_port
+    cleaned_host = host.strip()
+    if not cleaned_host:
+        logger.error("Web UI host must not be empty")
+        return None
+    if isinstance(port, bool) or not (1 <= port <= 65535):
+        logger.error("Web UI port must be between 1 and 65535, got %s", port)
+        return None
+    return cleaned_host, port
+
+
 def _run_with_runtime(
     settings: AppSettings,
     runtime_factory: Callable[[AppSettings], AppRuntime],
@@ -270,24 +315,31 @@ def _handle_run(
     )
 
     def _run(runtime: AppRuntime) -> int:
-        scheduler = DualCycleScheduler(
-            runtime.source,
-            runtime.store,
-            runtime.extractor,
-            runtime.exporter,
-            sync_interval_s=float(settings.ig_sync_interval_hours * 3600),
-            process_interval_s=float(settings.process_interval_seconds),
-            fetch_limit=settings.ig_fetch_limit_per_sync,
-            max_retries=settings.max_retries,
-            retry_backoff_minutes=settings.retry_backoff_minutes,
-            rate_limit_backoff_minutes=settings.rate_limit_backoff_minutes,
-            backfill_enabled=settings.ig_backfill_enabled,
-            backfill_key=settings.ig_collection_name,
-        )
-        with _shutdown_signal_event() as stop_event:
-            scheduler.run_forever(stop_event=stop_event)
-            if stop_event.is_set():
-                logger.info("Shutdown signal received; stopped cleanly")
+        with ExitStack() as stack:
+            if settings.web_ui_enabled:
+                try:
+                    stack.enter_context(_running_web_server(create_web_server(settings)))
+                except OSError as exc:
+                    logger.error("Failed to start Web UI server: %s", exc)
+                    return 1
+            scheduler = DualCycleScheduler(
+                runtime.source,
+                runtime.store,
+                runtime.extractor,
+                runtime.exporter,
+                sync_interval_s=float(settings.ig_sync_interval_hours * 3600),
+                process_interval_s=float(settings.process_interval_seconds),
+                fetch_limit=settings.ig_fetch_limit_per_sync,
+                max_retries=settings.max_retries,
+                retry_backoff_minutes=settings.retry_backoff_minutes,
+                rate_limit_backoff_minutes=settings.rate_limit_backoff_minutes,
+                backfill_enabled=settings.ig_backfill_enabled,
+                backfill_key=settings.ig_collection_name,
+            )
+            with _shutdown_signal_event() as stop_event:
+                scheduler.run_forever(stop_event=stop_event)
+                if stop_event.is_set():
+                    logger.info("Shutdown signal received; stopped cleanly")
         return 0
 
     return _run_with_runtime(
@@ -485,6 +537,26 @@ def _handle_reset_failed(
     return 0
 
 
+def _handle_web(args: argparse.Namespace, settings: AppSettings) -> int:
+    """Run the standalone Web UI HTTP server until SIGINT or SIGTERM."""
+    target = _resolve_web_bind_target(args, settings)
+    if target is None:
+        return 1
+    cleaned_host, port = target
+
+    server = create_web_server(settings, host=cleaned_host, port=port)
+    with _shutdown_signal_event() as stop_event:
+        try:
+            with _running_web_server(server):
+                stop_event.wait()
+                if stop_event.is_set():
+                    logger.info("Shutdown signal received; stopped Web UI cleanly")
+        except OSError as exc:
+            logger.error("Failed to start Web UI server: %s", exc)
+            return 1
+    return 0
+
+
 def main(
     argv: Sequence[str] | None = None,
     *,
@@ -492,7 +564,7 @@ def main(
     login_fn: Callable[..., Path] = login_and_save_session,
     session_id_login_fn: Callable[[str, Path], Path] = login_by_session_id_and_save_session,
 ) -> int:
-    """CLI entrypoint supporting `run`, `sync-once`, `process-once`, `login`, and `reset-failed`."""
+    """CLI entrypoint for run, sync-once, process-once, login, reset-failed, and web."""
     parser = _build_parser()
     args = parser.parse_args(list(argv) if argv is not None else None)
 
@@ -508,6 +580,8 @@ def main(
     if settings is None:
         return 1
 
+    if args.command == "web":
+        return _handle_web(args, settings)
     if args.command == "sync-once":
         return _handle_sync_once(
             settings,

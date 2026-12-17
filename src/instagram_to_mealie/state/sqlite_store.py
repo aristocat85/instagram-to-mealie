@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import sqlite3
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -17,7 +17,14 @@ from instagram_to_mealie._validation import (
     validate_min_int,
 )
 from instagram_to_mealie.exceptions import PostNotFoundError, StateError
-from instagram_to_mealie.models import BackfillState, PostStatus, RawPost, StoredPost
+from instagram_to_mealie.models import (
+    BackfillState,
+    PostSortField,
+    PostStatus,
+    RawPost,
+    SortOrder,
+    StoredPost,
+)
 
 _POST_COLUMNS = (
     "media_id, shortcode, url, author, caption, image_path, "
@@ -65,6 +72,39 @@ ON CONFLICT(key) DO UPDATE SET
     completed = excluded.completed,
     updated_at = excluded.updated_at;
 """
+
+_SORT_COLUMN_MAP: dict[PostSortField, str] = {
+    PostSortField.FETCHED_AT: "fetched_at",
+    PostSortField.UPDATED_AT: "updated_at",
+    PostSortField.STATUS: "status",
+    PostSortField.AUTHOR: "author",
+    PostSortField.RETRY_COUNT: "retry_count",
+}
+
+_SORT_ORDER_MAP: dict[SortOrder, str] = {
+    SortOrder.ASC: "ASC",
+    SortOrder.DESC: "DESC",
+}
+
+_SEARCHABLE_COLUMNS = (
+    "media_id",
+    "shortcode",
+    "author",
+    "caption",
+    "mealie_slug",
+    "last_error",
+)
+
+_RESET_POST_SET_CLAUSE = (
+    "status = ?, retry_count = 0, last_error = NULL, "
+    "next_retry_at = NULL, mealie_slug = NULL, updated_at = ?"
+)
+_SQLITE_IN_CHUNK_SIZE = 500
+
+
+def _escape_like(value: str) -> str:
+    """Escape SQL LIKE wildcards (\\, %, _) using backslash as the escape character."""
+    return value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
 
 
 def _format_utc(dt: datetime) -> str:
@@ -116,6 +156,7 @@ class SqliteStateStore:
                 file_path = Path(db_path)
                 file_path.parent.mkdir(parents=True, exist_ok=True)
                 conn = sqlite3.connect(file_path)
+                conn.execute("PRAGMA busy_timeout=5000;")
                 conn.execute("PRAGMA journal_mode=WAL;")
 
             conn.row_factory = sqlite3.Row
@@ -355,24 +396,95 @@ class SqliteStateStore:
 
     def reset_failed_permanent(self) -> int:
         """Reset FAILED_PERMANENT posts back to PENDING and clear retry state."""
-        with self._transaction("Failed to reset permanently failed posts") as conn:
-            cursor = conn.execute(
-                """
-                UPDATE posts
-                SET status = ?,
-                    retry_count = 0,
-                    last_error = NULL,
-                    next_retry_at = NULL,
-                    updated_at = ?
-                WHERE status = ?;
-                """,
-                (
-                    PostStatus.PENDING.value,
-                    _format_utc(_now_utc()),
-                    PostStatus.FAILED_PERMANENT.value,
-                ),
-            )
-        return cursor.rowcount
+        return self._reset_where(
+            "status = ?",
+            (PostStatus.FAILED_PERMANENT.value,),
+            "Failed to reset permanently failed posts",
+        )
+
+    def list_posts(
+        self,
+        *,
+        status: PostStatus | None = None,
+        search: str | None = None,
+        sort_by: PostSortField = PostSortField.FETCHED_AT,
+        sort_order: SortOrder = SortOrder.DESC,
+    ) -> list[StoredPost]:
+        """List posts filtered by optional status/search and sorted by allowlisted column."""
+        sort_column = _SORT_COLUMN_MAP.get(sort_by)
+        if sort_column is None:
+            raise ValueError(f"Unsupported sort field: {sort_by}")
+        sort_direction = _SORT_ORDER_MAP.get(sort_order)
+        if sort_direction is None:
+            raise ValueError(f"Unsupported sort order: {sort_order}")
+
+        conditions: list[str] = []
+        params: list[object] = []
+
+        if status is not None:
+            conditions.append("status = ?")
+            params.append(status.value)
+
+        if search is not None:
+            trimmed = search.strip()
+            if trimmed:
+                like_pattern = f"%{_escape_like(trimmed.lower())}%"
+                search_clauses = " OR ".join(
+                    f"LOWER({col}) LIKE ? ESCAPE '\\'" for col in _SEARCHABLE_COLUMNS
+                )
+                conditions.append(f"({search_clauses})")
+                params.extend([like_pattern] * len(_SEARCHABLE_COLUMNS))
+
+        where_sql = f"WHERE {' AND '.join(conditions)}" if conditions else ""
+        sql = (
+            f"SELECT {_POST_COLUMNS} FROM posts "
+            f"{where_sql} "
+            f"ORDER BY {sort_column} {sort_direction}, rowid ASC;"
+        )
+        rows = self._fetchall(sql, tuple(params), "Failed to list posts")
+        return [self._row_to_stored_post(row) for row in rows]
+
+    def count_by_status(self) -> dict[PostStatus, int]:
+        """Return row counts for every PostStatus member (0 if absent)."""
+        counts: dict[PostStatus, int] = {member: 0 for member in PostStatus}
+        rows = self._fetchall(
+            "SELECT status, COUNT(*) AS cnt FROM posts GROUP BY status;",
+            (),
+            "Failed to count posts by status",
+        )
+        for row in rows:
+            counts[PostStatus(str(row["status"]))] = int(row["cnt"])
+        return counts
+
+    def reset_post(self, media_id: str) -> None:
+        """Reset a single post back to PENDING and clear retry/error/slug state."""
+        updated = self._reset_where(
+            "media_id = ?",
+            (media_id,),
+            f"SQLite update failed for media_id '{media_id}'",
+        )
+        if updated == 0:
+            raise PostNotFoundError(f"Post not found for media_id: {media_id}")
+
+    def reset_posts(self, media_ids: Sequence[str]) -> int:
+        """Reset matching posts back to PENDING inside a single transaction."""
+        self._require_open_conn()
+        normalized = list(dict.fromkeys(cleaned for item in media_ids if (cleaned := item.strip())))
+        if not normalized:
+            return 0
+
+        now_str = _format_utc(_now_utc())
+        updated = 0
+        with self._transaction("Failed to reset posts") as conn:
+            for start in range(0, len(normalized), _SQLITE_IN_CHUNK_SIZE):
+                chunk = normalized[start : start + _SQLITE_IN_CHUNK_SIZE]
+                placeholders = ", ".join("?" for _ in chunk)
+                sql = (
+                    f"UPDATE posts SET {_RESET_POST_SET_CLAUSE} WHERE media_id IN ({placeholders});"
+                )
+                cursor = conn.execute(sql, (PostStatus.PENDING.value, now_str, *chunk))
+                updated += cursor.rowcount
+        return updated
 
     def clear_image_path(self, media_id: str) -> None:
         """Clear image_path for a stored post and update updated_at."""
@@ -473,6 +585,21 @@ class SqliteStateStore:
             cursor = conn.execute(sql, params)
             if cursor.rowcount == 0:
                 raise PostNotFoundError(f"Post not found for media_id: {media_id}")
+
+    def _reset_where(
+        self,
+        where_clause: str,
+        where_params: Sequence[object],
+        error_context: str,
+    ) -> int:
+        """Reset rows matching `where_clause` back to PENDING in one transaction."""
+        sql = f"UPDATE posts SET {_RESET_POST_SET_CLAUSE} WHERE {where_clause};"
+        with self._transaction(error_context) as conn:
+            cursor = conn.execute(
+                sql,
+                (PostStatus.PENDING.value, _format_utc(_now_utc()), *where_params),
+            )
+        return cursor.rowcount
 
     @staticmethod
     def _row_to_stored_post(row: sqlite3.Row) -> StoredPost:

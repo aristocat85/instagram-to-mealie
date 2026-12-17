@@ -14,5 +14,7 @@ RUN pip install --no-cache-dir . \
 
 VOLUME ["/data"]
 
+EXPOSE 8099
+
 ENTRYPOINT ["instagram-to-mealie"]
 CMD ["run"]
